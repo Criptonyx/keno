@@ -36,7 +36,7 @@
     { id: 'hearts', name: 'Hearts', pick: '❤️', hit: '💖' },
     { id: 'flowers', name: 'Flowers', pick: '🌷', hit: '🌻' },
     { id: 'cats', name: 'Cats', pick: '🐱', hit: '😻' },
-    { id: 'dogs', name: 'Dogs', pick: '🐾', hit: '🐶' },
+    { id: 'dogs', name: 'Dogs', pick: '🦴', hit: '🐶' },
     { id: 'lucky', name: 'Lucky', pick: '🍀', hit: '💰' },
     { id: 'gems', name: 'Gems', pick: '💎', hit: '👑' },
     { id: 'butterfly', name: 'Butterflies', pick: '🦋', hit: '🌈' },
@@ -56,7 +56,7 @@
     numCards: 1, bet: 25, active: 0, lastQP: 5,
     cards: Array.from({ length: 20 }, () => []),
     speed: 'normal', autoSpeed: 1, sound: true, seenHelp: false,
-    textSize: 1, showHC: true,
+    textSize: 1.15, textV: 2, showHC: true,
     xp: 0, spins: 0, boardStyle: 'classic', ballStyle: 'classic', winSound: 'classic',
     streak: 0,      // consecutive days the daily bonus was collected
     sets: [],       // saved number sets: { name, nums }
@@ -77,6 +77,7 @@
           const c = Array.isArray(m.cards[i]) ? m.cards[i] : [];
           return [...new Set(c.filter((n) => Number.isInteger(n) && n >= 1 && n <= 80))].slice(0, MAX_PICKS);
         });
+        if (!s.textV) { if (m.textSize === 1) m.textSize = 1.15; m.textV = 2; } // Large became the default
         if (!m.streak && m.lastBonus) m.streak = 1; // saves from before streaks existed
         return m;
       }
@@ -104,7 +105,7 @@
   // Multiplier rounds: about 1 in 7 games
   const MULT_CHANCE = 0.15;
   const MULT_TABLE = [[2, 0.5], [3, 0.3], [5, 0.15], [10, 0.05]];
-  const HISTORY_MAX = 30, RECENT_MAX = 50;
+  const HISTORY_MAX = 30, RECENT_MAX = 50, HC_MIN = 10;
   // Daily bonus grows with the streak: $100, $125, ... up to $250 on day 7+
   let maxBet = () => BET_MAX, bonusCap = () => 25000, multChance = () => MULT_CHANCE; // replaced by level perks below
   const streakBonus = (day) => Math.min(10000 + 2500 * (day - 1), bonusCap());
@@ -128,7 +129,18 @@
     return pool.slice(0, count).sort((a, b) => a - b);
   }
 
+  const anyOpen = () => !!document.querySelector('.overlay:not(.hidden)'); // any popup or sheet on screen
+  // Short money for tight spots: no cents from $100 up
+  const moneyShort = (c) => (c >= 10000 ? '$' + Math.round(c / 100).toLocaleString('en-US') : money(c));
+  const niceDate = (iso) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const opts = { month: 'short', day: 'numeric' };
+    if (y !== new Date().getFullYear()) opts.year = 'numeric';
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', opts);
+  };
+
   let toastTimer;
+  function hideToast() { clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
   function toast(msg, ms = 2200) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
@@ -217,8 +229,8 @@
 
   function renderRoundInfo() {
     const parts = [];
-    if (roundMult > 1) parts.push(`<span class="ri-mult">⚡ ${roundMult}× round</span>`);
-    if (bonusNum && drawnSet.has(bonusNum)) parts.push(`<span class="ri-bonus">✨ Bonus ball ${bonusNum}</span>`);
+    if (roundMult > 1) parts.push(`<span class="ri-mult">⚡ ${roundMult}×<em> round</em></span>`);
+    if (bonusNum && drawnSet.has(bonusNum)) parts.push(`<span class="ri-bonus">✨<em> Bonus ball</em> ${bonusNum}</span>`);
     $('#roundInfo').innerHTML = parts.join('');
   }
 
@@ -227,7 +239,11 @@
     const el = $('#hotCold');
     el.classList.toggle('hidden', !S.showHC);
     if (!S.showHC) return;
-    if (!S.recent.length) { el.innerHTML = '<div class="hc-title">🔥 Hot</div><div class="hc-empty">Play a game</div><div class="hc-title">❄️ Cold</div>'; return; }
+    if (S.recent.length < HC_MIN) {
+      const left = HC_MIN - S.recent.length;
+      el.innerHTML = `<div class="hc-title">🔥 Hot</div><div class="hc-title">❄️ Cold</div><div class="hc-empty">Ready in ${left} game${left === 1 ? '' : 's'}</div>`;
+      return;
+    }
     const counts = new Array(81).fill(0);
     S.recent.forEach((d) => d.forEach((n) => counts[n]++));
     const nums = Array.from({ length: 80 }, (_, i) => i + 1);
@@ -263,9 +279,9 @@
       const r = results && results[i];
       const won = r && r.win > 0;
       let cap;
-      if (won) cap = money(r.win);
+      if (won) cap = moneyShort(r.win);
       else if (drawn.length && card.length) cap = `${hitsOn(card)} hit`;
-      else cap = card.length ? `${card.length} picks` : 'empty';
+      else cap = card.length ? `Pick ${card.length}` : 'empty';
       const cls = `mini${i === S.active ? ' active' : ''}${won ? ' won' : ''}${card.length ? '' : ' empty'}`;
       html += `<div class="${cls}" data-i="${i}"><b>${i + 1}</b><span>${cap}</span></div>`;
     }
@@ -274,13 +290,13 @@
 
   function renderPaytable() {
     const c = activeCard(), spots = c.length;
-    $('#payTitle').textContent = spots ? `· ${spots} spot${spots > 1 ? 's' : ''} · ${money(S.bet)} bet${roundMult > 1 ? ` · ×${roundMult}` : ''}` : '';
+    $('#payTitle').textContent = spots ? `· ${spots} spot${spots > 1 ? 's' : ''} · ${money(S.bet)} bet${roundMult > 1 ? ` · ${roundMult}× round` : ''}` : '';
     const pt = $('#paytable');
     if (!spots) { pt.innerHTML = '<div class="pt-empty">Pick numbers to see what you can win.</div>'; return; }
     const table = PAYTABLE[spots];
     const hits = drawn.length ? hitsOn(c) : -1;
     pt.innerHTML = Object.keys(table).map(Number).sort((a, b) => b - a)
-      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(Math.round(table[k] * S.bet))}</b></div>`)
+      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(Math.round(table[k] * S.bet) * roundMult)}</b></div>`)
       .join('');
   }
 
@@ -304,7 +320,7 @@
     const b = $('#bonusBtn');
     b.disabled = !bonusAvailable();
     const amt = money(streakBonus(nextStreak())).replace('.00', '');
-    b.textContent = bonusAvailable() ? `🎁 Daily ${amt}` : `🔥 ${S.streak}-day streak`;
+    b.textContent = bonusAvailable() ? `🎁 Daily ${amt}` : `🔥 ${S.streak} day${S.streak === 1 ? '' : 's'}`;
   }
 
   function renderUndo() { $('#undoBtn').disabled = drawing || !undoStack.length; }
@@ -313,6 +329,7 @@
     const pb = $('#playBtn');
     pb.classList.toggle('auto', auto);
     pb.classList.toggle('busy', drawing && !auto);
+    $('#playHint').classList.toggle('off', auto || drawing);
     pb.firstChild.textContent = auto ? 'AUTO PLAY' : drawing ? 'DRAWING…' : 'PLAY';
     const sp = $('#autoSpeed');
     sp.classList.toggle('hidden', !auto);
@@ -555,6 +572,7 @@
     const nb = Math.min(maxBet(), Math.max(BET_MIN, S.bet + d));
     if (nb === S.bet) return false;
     S.bet = nb; sfx.pick();
+    if (roundMult > 1) { roundMult = 1; renderRoundInfo(); } // the last round's multiplier doesn't apply to a new bet
     renderBet(); renderPaytable(); save();
     return true;
   }
@@ -609,12 +627,13 @@
   }
 
   let bannerTimer;
+  function hideWin() { clearTimeout(bannerTimer); $('#winBanner').classList.remove('show'); }
   function showWin(win, winners) {
     const b = $('#winBanner');
     b.innerHTML = `<div class="t">🎉 You won!</div><div class="a">${money(win)}</div>` +
       (S.numCards > 1 ? `<div class="s">${winners} winning card${winners === 1 ? '' : 's'}</div>` : '');
     b.classList.add('show');
-    clearTimeout(bannerTimer); bannerTimer = setTimeout(() => b.classList.remove('show'), 2800);
+    clearTimeout(bannerTimer); bannerTimer = setTimeout(hideWin, auto ? Math.min(2800, AUTO_WAIT / S.autoSpeed - 150) : 2800);
   }
 
   // ---------- Play ----------
@@ -636,6 +655,7 @@
     save();
     animateBalance(before, S.balance);
 
+    hideWin();
     drag = null; // end any drag in progress so it can't change cards mid-draw
     drawing = true; drawn = []; drawnSet = new Set(); results = null;
     roundMult = 1; bonusNum = null;
@@ -710,12 +730,16 @@
       showCelebration(total, mult, true);
     } else if (mult >= BIG_MULT) {
       showCelebration(total, mult, false);
-    } else if (total > 0) {
+    } else if (total > cost) {
       showWin(total, winners);
       sfx.win();
       if (mult >= 5) confetti(80);
+    } else if (total > 0) {
+      // Got back no more than the bet: say so quietly instead of calling it a win.
+      toast(total === cost ? 'You got your bet back' : `+${money(total)} back`);
     } else if (!auto) {
-      toast('No luck this time — try again!');
+      // Checked a moment later, so it never talks over a level-up from this game.
+      setTimeout(() => { if (!levelQueue.length && !levelShowing && !drawing) toast('No luck this time — try again!'); }, 60);
     }
     let xp = 10;
     if (total > 0) xp += 5;
@@ -765,7 +789,9 @@
     autoTicker = setInterval(renderBet, 250);
     autoTimer = setTimeout(() => {
       clearInterval(autoTicker); autoTimer = null; autoAt = 0;
-      if (auto) play();
+      if (!auto) return;
+      if (anyOpen()) scheduleAuto(1000); // a popup is open: wait for it to close
+      else play();
     }, wait);
     renderBet();
   }
@@ -792,7 +818,7 @@
     ensureAudio();
     if (auto) { stopAuto(); toast('Auto play off'); return; }
     playBtn.classList.add('holding');
-    holdTimer = setTimeout(() => { holdTimer = null; playBtn.classList.remove('holding'); startAuto(); }, 700);
+    holdTimer = setTimeout(() => { holdTimer = null; playBtn.classList.remove('holding'); startAuto(); }, 1500);
   });
   playBtn.addEventListener('pointerup', () => {
     playBtn.classList.remove('holding');
@@ -843,6 +869,8 @@
   const TROPHIES = [
     { id: 'first_game', icon: '🎲', name: 'First Game', desc: 'Play your first game' },
     { id: 'first_win', icon: '🎉', name: 'Winner!', desc: 'Win any amount' },
+    { id: 'games_10', icon: '🌱', name: 'Getting Started', desc: 'Play 10 games' },
+    { id: 'games_25', icon: '☕', name: 'Warming Up', desc: 'Play 25 games' },
     { id: 'games_100', icon: '💯', name: 'Regular', desc: 'Play 100 games' },
     { id: 'games_1000', icon: '🎖️', name: 'Keno Pro', desc: 'Play 1,000 games' },
     { id: 'wins_100', icon: '🍀', name: 'Lucky Streak', desc: 'Win 100 games' },
@@ -874,22 +902,40 @@
     save();
     setTimeout(() => addXp(25), 0);
     achQueue.push(t);
-    if (!achShowing) nextAch();
+    pumpCelebrations();
   }
-  function nextAch() {
-    const t = achQueue.shift();
+  function showTrophy(t) {
     const el = $('#achToast');
-    if (!t) { achShowing = false; return; }
     achShowing = true;
+    document.body.classList.add('ach-on');
     el.innerHTML = `<span class="ai">${t.icon}</span><div><small>Trophy unlocked!</small><b>${t.name}</b></div>`;
     el.classList.add('show');
     sfx.trophy();
-    setTimeout(() => { el.classList.remove('show'); setTimeout(nextAch, 400); }, 3000);
+    setTimeout(() => {
+      el.classList.remove('show');
+      setTimeout(() => { achShowing = false; document.body.classList.remove('ach-on'); pumpCelebrations(); }, 400);
+    }, 3000);
+  }
+  // Show celebrations one at a time: the win first, then level-ups, then trophies.
+  let pumpTimer = null;
+  function pumpCelebrations() {
+    clearTimeout(pumpTimer);
+    if (!levelQueue.length && !achQueue.length) return;
+    const busy = achShowing || levelShowing || anyOpen()
+      || !$('#celebrate').classList.contains('hidden') || $('#winBanner').classList.contains('show');
+    const wantLevel = levelQueue.length > 0;
+    const wait = busy
+      || (wantLevel && drawing && !auto)                              // don't cover a draw she started
+      || (!wantLevel && $('#toast').classList.contains('show'));      // same spot on screen
+    if (wait) { pumpTimer = setTimeout(pumpCelebrations, 250); return; }
+    if (wantLevel) showLevelUp(levelQueue.shift()); else showTrophy(achQueue.shift());
   }
   function checkTrophies({ total, cost, playing, snap }) {
     const st = S.stats;
     unlock('first_game');
     if (total > 0) unlock('first_win');
+    if (st.games >= 10) unlock('games_10');
+    if (st.games >= 25) unlock('games_25');
     if (st.games >= 100) unlock('games_100');
     if (st.games >= 1000) unlock('games_1000');
     if (st.wins >= 100) unlock('wins_100');
@@ -914,7 +960,7 @@
     $('#trophyCount').textContent = `${got} / ${TROPHIES.length}`;
     $('#trophyList').innerHTML = TROPHIES.map((t) => {
       const d = S.ach[t.id];
-      return `<div class="trophy${d ? ' got' : ''}"><div class="ti">${d ? t.icon : '🔒'}</div><b>${t.name}</b><span>${t.desc}</span>${d ? `<small>${d}</small>` : ''}</div>`;
+      return `<div class="trophy${d ? ' got' : ''}"><div class="ti">${d ? t.icon : '🔒'}</div><b>${t.name}</b><span>${t.desc}</span>${d ? `<small>${niceDate(d)}</small>` : ''}</div>`;
     }).join('');
   }
   $('#trophyBtn').addEventListener('click', () => { renderTrophies(); openSheet('#trophySheet'); });
@@ -1062,7 +1108,7 @@
       default: return '';
     }
   }
-  const levelGift = (L) => Math.min(2500 * L, 50000); // $25 × level, up to $500
+  const levelGift = (L) => Math.min(200 * L, 5000); // $2 × level, up to $50
 
   function renderLevel() {
     const i = levelInfo();
@@ -1098,15 +1144,12 @@
       renderBalance(); renderBet(); renderBonus(); renderSpinBtn();
       if (curLevel >= 10) unlock('level_10');
       if (curLevel >= 30) unlock('level_30');
-      pumpLevelUps();
+      pumpCelebrations();
     }
   }
-  function pumpLevelUps() {
-    if (levelShowing || !levelQueue.length) return;
-    // Wait for any big-win celebration to finish first.
-    if (!$('#celebrate').classList.contains('hidden')) { setTimeout(pumpLevelUps, 600); return; }
-    const { L, gift, us } = levelQueue.shift();
+  function showLevelUp({ L, gift, us }) {
     levelShowing = true;
+    hideToast();
     const el = $('#levelUp');
     el.querySelector('.lu-num').textContent = L;
     el.querySelector('.lu-title').textContent = titleFor(L);
@@ -1123,7 +1166,7 @@
     clearTimeout(luTimer);
     const el = $('#levelUp');
     el.classList.remove('show');
-    setTimeout(() => { el.classList.add('hidden'); levelShowing = false; pumpLevelUps(); }, 250);
+    setTimeout(() => { el.classList.add('hidden'); levelShowing = false; pumpCelebrations(); }, 250);
   }
   $('#luClose').addEventListener('click', closeLevelUp);
   $('#luSpin').addEventListener('click', () => { closeLevelUp(); openSpin(); });
@@ -1146,16 +1189,25 @@
 
   // ---------- Lucky Spin ----------
   const WHEEL = [
-    { v: 5000, w: 20, c: '#f59e0b' }, { v: 10000, w: 15, c: '#ec4899' }, { v: 7500, w: 18, c: '#3b82f6' }, { v: 20000, w: 8, c: '#10b981' },
-    { v: 5000, w: 20, c: '#8b5cf6' }, { v: 15000, w: 10, c: '#ef4444' }, { v: 50000, w: 2, c: '#facc15' }, { v: 10000, w: 15, c: '#06b6d4' },
+    { v: 500, w: 20, c: '#f59e0b' }, { v: 1000, w: 15, c: '#ec4899' }, { v: 750, w: 18, c: '#3b82f6' }, { v: 2000, w: 8, c: '#10b981' },
+    { v: 500, w: 20, c: '#8b5cf6' }, { v: 1500, w: 10, c: '#ef4444' }, { v: 5000, w: 2, c: '#facc15' }, { v: 1000, w: 15, c: '#06b6d4' },
   ];
   const SEG = 360 / WHEEL.length;
   let wheelRot = 0, spinning = false;
   (function buildWheel() {
     const w = $('#wheel');
     w.style.background = `conic-gradient(${WHEEL.map((s, i) => `${s.c} ${i * SEG}deg ${(i + 1) * SEG}deg`).join(',')})`;
-    w.innerHTML = WHEEL.map((s, i) => `<span style="--a:${i * SEG + SEG / 2}deg">${money(s.v).replace('.00', '')}</span>`).join('');
+    w.innerHTML = WHEEL.map((s, i) => `<span>${money(s.v).replace('.00', '')}</span>`).join('');
   })();
+  function turnWheel() {
+    $('#wheel').style.transform = `rotate(${wheelRot}deg)`;
+    // Each label turns back by the same amount, so it always reads the right way up.
+    [...$('#wheel').children].forEach((el, i) => {
+      const a = i * SEG + SEG / 2;
+      el.style.transform = `translate(-50%, -50%) rotate(${a}deg) translateY(-100px) rotate(${-a - wheelRot}deg)`;
+    });
+  }
+  turnWheel();
   function renderSpinBtn() {
     $('#spinTop').classList.toggle('hidden', !S.spins);
     $('#spinNum').textContent = S.spins > 1 ? `×${S.spins}` : '';
@@ -1176,15 +1228,15 @@
     for (; idx < WHEEL.length - 1; idx++) { r -= WHEEL[idx].w; if (r < 0) break; }
     const target = 360 - (idx * SEG + SEG / 2) + (Math.random() - 0.5) * SEG * 0.6;
     wheelRot += 360 * 6 + ((target - (wheelRot % 360)) % 360 + 360) % 360;
-    $('#wheel').style.transform = `rotate(${wheelRot}deg)`;
+    turnWheel();
     for (let k = 0; k < 34; k++) sfx.tick(Math.pow(k / 34, 2.2) * 4);
     setTimeout(() => {
       const prize = WHEEL[idx].v, before = S.balance;
       S.balance += prize; save();
       animateBalance(before, S.balance);
       $('#spinResult').innerHTML = `You won <b>${money(prize)}</b>!`;
-      sfx.win(); confetti(prize >= 20000 ? 120 : 60);
-      if (prize >= 50000) confetti(60, ['💰', '🪙', '💎']);
+      sfx.win(); confetti(prize >= 2000 ? 120 : 60);
+      if (prize >= 5000) confetti(60, ['💰', '🪙', '💎']);
       spinning = false; renderSpinSheet();
     }, 4300);
   });
