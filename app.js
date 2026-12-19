@@ -52,7 +52,13 @@
     numCards: 1, bet: 25, active: 0, lastQP: 5,
     cards: Array.from({ length: 20 }, () => []),
     speed: 'normal', autoSpeed: 1, sound: true, seenHelp: false,
-    stats: { games: 0, wagered: 0, won: 0, best: 0 },
+    textSize: 1, showHC: true,
+    streak: 0,      // consecutive days the daily bonus was collected
+    sets: [],       // saved number sets: { name, nums }
+    history: [],    // recent games, newest first
+    recent: [],     // last draws (arrays of 20) for hot & cold
+    ach: {},        // unlocked trophies: { id: date }
+    stats: { games: 0, wagered: 0, won: 0, best: 0, wins: 0 },
   });
   function load() {
     const d = defaults();
@@ -61,7 +67,12 @@
       if (s && typeof s === 'object') {
         const m = Object.assign(d, s);
         m.stats = Object.assign(defaults().stats, s.stats || {});
-        if (!Array.isArray(m.cards) || m.cards.length !== 20) m.cards = defaults().cards;
+        if (!Array.isArray(m.cards)) m.cards = [];
+        m.cards = Array.from({ length: 20 }, (_, i) => {
+          const c = Array.isArray(m.cards[i]) ? m.cards[i] : [];
+          return [...new Set(c.filter((n) => Number.isInteger(n) && n >= 1 && n <= 80))].slice(0, MAX_PICKS);
+        });
+        if (!m.streak && m.lastBonus) m.streak = 1; // saves from before streaks existed
         return m;
       }
     } catch (e) { /* ignore corrupt save */ }
@@ -81,6 +92,16 @@
   let autoTicker = null; // updates the countdown on the button
   const AUTO_WAIT = 3000, AUTO_WAIT_BIG = 8000;
   const BIG_MULT = 10, MEGA_MULT = 100;
+  let roundMult = 1;     // multiplier round value (1 = normal round)
+  let bonusNum = null;   // this round's bonus ball number
+  let undoStack = [];    // card snapshots for Undo
+
+  // Multiplier rounds: about 1 in 7 games
+  const MULT_CHANCE = 0.15;
+  const MULT_TABLE = [[2, 0.5], [3, 0.3], [5, 0.15], [10, 0.05]];
+  const HISTORY_MAX = 30, RECENT_MAX = 50;
+  // Daily bonus grows with the streak: $100, $125, ... up to $250 on day 7+
+  const streakBonus = (day) => 10000 + 2500 * (Math.min(day, 7) - 1);
 
   // ---------- Helpers ----------
   const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -90,6 +111,9 @@
   const bgTheme = () => BACKGROUNDS.find((b) => b.id === S.bg) || BACKGROUNDS[0];
   const activeCard = () => S.cards[S.active];
   const bonusAvailable = () => S.lastBonus !== today();
+  const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const nextStreak = () => (S.lastBonus === yesterday() ? S.streak + 1 : 1);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const playingCards = () => { const a = []; for (let i = 0; i < S.numCards; i++) if (S.cards[i].length) a.push(i); return a; };
   const hitsOn = (card) => card.reduce((k, n) => k + (drawnSet.has(n) ? 1 : 0), 0);
   function randomPicks(count) {
@@ -108,7 +132,7 @@
   let ac = null;
   function ensureAudio() {
     if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
-    if (ac.state === 'suspended') ac.resume();
+    if (ac.state !== 'running') ac.resume().catch(() => {}); // also recovers iOS 'interrupted'
   }
   function tone(freq, dur = 0.08, type = 'sine', vol = 0.12, when = 0) {
     if (!S.sound || !ac) return;
@@ -134,6 +158,9 @@
       for (let i = 0; i < 12; i++) tone(i % 2 ? 1568 : 1760, 0.08, 'sine', 0.1, 3.3 + i * 0.08);
       [523, 659, 784, 1047, 1319].forEach((f) => tone(f, 1.6, 'triangle', 0.07, 4.3));
     },
+    bonus: () => { [1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 0.12, 'sine', 0.13, i * 0.05)); },
+    mult: () => { [392, 523, 659, 784, 1047].forEach((f, i) => tone(f, 0.18, 'sawtooth', 0.06, i * 0.08)); tone(1047, 0.6, 'triangle', 0.1, 0.45); },
+    trophy: () => { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.2, 'triangle', 0.12, i * 0.09)); },
   };
 
   // ---------- Build board & strip ----------
@@ -155,6 +182,7 @@
     t.classList.toggle('picked', p && !d);
     t.classList.toggle('drawn', d && !p);
     t.classList.toggle('hit', h);
+    t.classList.toggle('bonusball', d && n === bonusNum);
     t.lastChild.textContent = h ? sym().hit : p ? sym().pick : '';
     if (pop) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); }
   }
@@ -167,7 +195,32 @@
       b.textContent = n || '';
       b.classList.toggle('on', !!n);
       b.classList.toggle('hit', !!n && c.includes(n));
+      b.classList.toggle('bonus', !!n && n === bonusNum);
     });
+  }
+
+  function renderRoundInfo() {
+    const parts = [];
+    if (roundMult > 1) parts.push(`<span class="ri-mult">⚡ ${roundMult}× round</span>`);
+    if (bonusNum && drawnSet.has(bonusNum)) parts.push(`<span class="ri-bonus">✨ Bonus ball ${bonusNum}</span>`);
+    $('#roundInfo').innerHTML = parts.join('');
+  }
+
+  // Hot & cold: most and least drawn numbers over the last 50 games
+  function renderHotCold() {
+    const el = $('#hotCold');
+    el.classList.toggle('hidden', !S.showHC);
+    if (!S.showHC) return;
+    if (!S.recent.length) { el.innerHTML = '<div class="hc-title">🔥 Hot</div><div class="hc-empty">Play a game</div><div class="hc-title">❄️ Cold</div>'; return; }
+    const counts = new Array(81).fill(0);
+    S.recent.forEach((d) => d.forEach((n) => counts[n]++));
+    const nums = Array.from({ length: 80 }, (_, i) => i + 1);
+    const hot = nums.slice().sort((a, b) => counts[b] - counts[a] || a - b).slice(0, 5);
+    const cold = nums.slice().sort((a, b) => counts[a] - counts[b] || a - b).slice(0, 5);
+    const ball = (n, cls) => `<div class="hc-ball ${cls}" title="Drawn ${counts[n]}×">${n}</div>`;
+    el.innerHTML = `<div class="hc-title">🔥 Hot</div>${hot.map((n) => ball(n, 'hot')).join('')}` +
+      `<div class="hc-title">❄️ Cold</div>${cold.map((n) => ball(n, 'cold')).join('')}` +
+      `<div class="hc-foot">last ${S.recent.length}</div>`;
   }
 
   function renderCardBar() {
@@ -176,7 +229,7 @@
     const title = S.numCards > 1 ? `Card ${S.active + 1} of ${S.numCards}` : 'Your Card';
     let sub = `${c.length} / ${MAX_PICKS} picked`;
     const r = results && results[S.active];
-    if (r) sub = r.win > 0 ? `<span class="won">Caught ${r.hits} · won ${money(r.win)}</span>` : `Caught ${r.hits}`;
+    if (r) sub = r.win > 0 ? `<span class="won">Caught ${r.hits} · won ${money(r.win)}${r.bonus ? ' ✨' : ''}</span>` : `Caught ${r.hits}`;
     else if (drawn.length && c.length) sub = `Caught ${hitsOn(c)} of ${c.length}`;
     $('#cardLabel').innerHTML = `${title}<small>${sub}</small>`;
   }
@@ -205,7 +258,7 @@
 
   function renderPaytable() {
     const c = activeCard(), spots = c.length;
-    $('#payTitle').textContent = spots ? `· ${spots} spot${spots > 1 ? 's' : ''} · ${money(S.bet)} bet` : '';
+    $('#payTitle').textContent = spots ? `· ${spots} spot${spots > 1 ? 's' : ''} · ${money(S.bet)} bet${roundMult > 1 ? ` · ×${roundMult}` : ''}` : '';
     const pt = $('#paytable');
     if (!spots) { pt.innerHTML = '<div class="pt-empty">Pick numbers to see what you can win.</div>'; return; }
     const table = PAYTABLE[spots];
@@ -234,8 +287,11 @@
   function renderBonus() {
     const b = $('#bonusBtn');
     b.disabled = !bonusAvailable();
-    b.textContent = bonusAvailable() ? '🎁 Daily $100' : '✓ Bonus tomorrow';
+    const amt = money(streakBonus(nextStreak())).replace('.00', '');
+    b.textContent = bonusAvailable() ? `🎁 Daily ${amt}` : `🔥 ${S.streak}-day streak`;
   }
+
+  function renderUndo() { $('#undoBtn').disabled = drawing || !undoStack.length; }
 
   function renderControls() {
     const pb = $('#playBtn');
@@ -248,12 +304,14 @@
     document.querySelectorAll('#cardCount button').forEach((b) => {
       b.classList.toggle('on', +b.dataset.n === S.numCards); b.disabled = drawing;
     });
-    ['#quickPick', '#qpAll', '#copyAll', '#clearCard'].forEach((s) => { $(s).disabled = drawing; });
+    ['#quickPick', '#qpAll', '#copyAll', '#clearCard', '#setsBtn'].forEach((s) => { $(s).disabled = drawing; });
+    renderUndo();
   }
 
   function renderAll() {
     renderBoard(); renderStrip(); renderCardBar(); renderMinis();
     renderPaytable(); renderBet(); renderBalance(); renderBonus(); renderControls();
+    renderRoundInfo(); renderHotCold();
   }
 
   // ---------- Theme ----------
@@ -264,11 +322,22 @@
     document.querySelector('meta[name="theme-color"]').content = b.color;
   }
 
+  function applyTextSize() {
+    document.documentElement.style.setProperty('--ts', S.textSize || 1);
+    requestAnimationFrame(layout);
+  }
+
   // ---------- Sizing ----------
   function layout() {
     const wrap = $('#boardWrap');
-    const w = wrap.clientWidth, h = wrap.clientHeight;
+    let w = wrap.clientWidth, h = wrap.clientHeight;
     if (!w || !h) return;
+    // Leave room for the hot & cold panel: beside the board in landscape, below it in portrait.
+    const hc = $('#hotCold');
+    if (S.showHC) {
+      if (matchMedia('(orientation: portrait)').matches) h -= hc.offsetHeight + 8;
+      else w -= hc.offsetWidth + 10;
+    }
     const rough = Math.min(w / 10, h / 8);
     const gap = Math.max(3, Math.round(rough * 0.08));
     const tile = Math.max(26, Math.floor(Math.min((w - gap * 11) / 10, (h - gap * 9) / 8)));
@@ -285,7 +354,13 @@
   function clearShownDraw() {
     if (drawing || !drawn.length) return;
     drawn = []; drawnSet = new Set(); results = null;
+    roundMult = 1; bonusNum = null;
     renderAll();
+  }
+  function pushUndo() {
+    undoStack.push({ cards: S.cards.map((c) => c.slice()), active: S.active });
+    if (undoStack.length > 30) undoStack.shift();
+    renderUndo();
   }
   function afterPicksChanged() {
     renderCardBar(); renderMinis(); renderPaytable(); renderBet(); renderStrip();
@@ -293,6 +368,7 @@
 
   let drag = null;
   function applyPick(n) {
+    if (drawing) return;
     const card = activeCard();
     const i = card.indexOf(n);
     if (drag.mode === 'add' && i === -1) {
@@ -318,7 +394,8 @@
     e.preventDefault();
     clearShownDraw();
     const n = +t.dataset.n;
-    drag = { mode: activeCard().includes(n) ? 'remove' : 'add', last: n, x: e.clientX, y: e.clientY, warned: false };
+    drag = { mode: activeCard().includes(n) ? 'remove' : 'add', last: n, x: e.clientX, y: e.clientY, warned: false,
+      before: { cards: S.cards.map((c) => c.slice()), active: S.active } };
     applyPick(n);
   });
   window.addEventListener('pointermove', (e) => {
@@ -333,7 +410,17 @@
     }
     drag.x = e.clientX; drag.y = e.clientY;
   });
-  const endDrag = () => { if (drag) { drag = null; save(); } };
+  const endDrag = () => {
+    if (!drag) return;
+    const b = drag.before;
+    drag = null;
+    if (JSON.stringify(b.cards[b.active]) !== JSON.stringify(S.cards[b.active])) {
+      undoStack.push(b);
+      if (undoStack.length > 30) undoStack.shift();
+      renderUndo();
+    }
+    save();
+  };
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
 
@@ -353,18 +440,19 @@
     S.numCards = +b.dataset.n;
     if (S.active >= S.numCards) S.active = 0;
     drawn = []; drawnSet = new Set(); results = null;
+    roundMult = 1; bonusNum = null;
     save(); renderAll();
   });
 
   $('#quickPick').addEventListener('click', () => {
-    clearShownDraw();
+    clearShownDraw(); pushUndo();
     const count = activeCard().length || S.lastQP || 5;
     S.lastQP = count;
     S.cards[S.active] = randomPicks(count);
     sfx.pick(); save(); renderAll();
   });
   $('#qpAll').addEventListener('click', () => {
-    clearShownDraw();
+    clearShownDraw(); pushUndo();
     const fallback = activeCard().length || S.lastQP || 5;
     for (let i = 0; i < S.numCards; i++) S.cards[i] = randomPicks(S.cards[i].length || fallback);
     sfx.pick(); save(); renderAll();
@@ -373,23 +461,85 @@
   $('#copyAll').addEventListener('click', () => {
     const src = activeCard();
     if (!src.length) return toast('Pick some numbers on this card first');
-    clearShownDraw();
+    clearShownDraw(); pushUndo();
     for (let i = 0; i < S.numCards; i++) S.cards[i] = src.slice();
     save(); renderAll();
     toast(`Copied card ${S.active + 1} to all cards`);
   });
   $('#clearCard').addEventListener('click', () => {
-    clearShownDraw();
+    if (!activeCard().length) return;
+    clearShownDraw(); pushUndo();
     S.cards[S.active] = [];
     save(); renderAll();
+  });
+  $('#undoBtn').addEventListener('click', () => {
+    const snap = undoStack.pop();
+    if (!snap || drawing) return;
+    clearShownDraw();
+    S.cards = snap.cards;
+    S.active = Math.min(snap.active, S.numCards - 1);
+    sfx.pick(); save(); renderAll();
+    toast('Undone');
+  });
+
+  // ---------- Saved sets ----------
+  function openSheet(id) { $(id).classList.remove('hidden'); }
+  function closeSheets() { document.querySelectorAll('#setsSheet, #trophySheet, #historySheet').forEach((s) => s.classList.add('hidden')); }
+  document.querySelectorAll('.close-sheet').forEach((b) => b.addEventListener('click', closeSheets));
+  ['#setsSheet', '#trophySheet', '#historySheet'].forEach((id) =>
+    $(id).addEventListener('click', (e) => { if (e.target.id === id.slice(1)) closeSheets(); }));
+
+  function renderSets() {
+    const list = $('#setList');
+    if (!S.sets.length) { list.innerHTML = '<div class="empty-note">No saved sets yet. Pick numbers, give them a name, and tap Save card.</div>'; return; }
+    list.innerHTML = S.sets.map((s, i) => `
+      <div class="set-row">
+        <div class="set-info"><b>${esc(s.name)}</b><div class="set-nums">${s.nums.map((n) => `<i>${n}</i>`).join('')}</div></div>
+        <button class="pill load" data-load="${i}">Use</button>
+        <button class="round-btn del" data-del="${i}" aria-label="Delete">🗑</button>
+      </div>`).join('');
+  }
+  $('#setsBtn').addEventListener('click', () => {
+    renderSets();
+    $('#setName').value = '';
+    openSheet('#setsSheet');
+  });
+  $('#saveSet').addEventListener('click', () => {
+    const nums = activeCard().slice();
+    if (!nums.length) return toast('Pick some numbers on your card first');
+    const name = $('#setName').value.trim() || `Set ${S.sets.length + 1}`;
+    S.sets.unshift({ name, nums });
+    if (S.sets.length > 30) S.sets.pop();
+    $('#setName').value = '';
+    $('#setName').blur();
+    save(); renderSets(); sfx.pick();
+    toast(`Saved “${name}”`);
+    unlock('planner');
+  });
+  $('#setList').addEventListener('click', (e) => {
+    const ld = e.target.closest('[data-load]'), del = e.target.closest('[data-del]');
+    if (ld) {
+      if (drawing) return toast('Wait for this game to finish');
+      const s = S.sets[+ld.dataset.load];
+      clearShownDraw(); pushUndo();
+      S.cards[S.active] = s.nums.slice();
+      save(); renderAll(); closeSheets(); sfx.pick();
+      toast(`Loaded “${s.name}”`);
+    } else if (del) {
+      const i = +del.dataset.del;
+      if (!confirm(`Delete the set “${S.sets[i].name}”?`)) return;
+      S.sets.splice(i, 1);
+      save(); renderSets();
+    }
   });
 
   // ---------- Bet stepper (hold to repeat) ----------
   function changeBet(d) {
     const nb = Math.min(BET_MAX, Math.max(BET_MIN, S.bet + d));
-    if (nb === S.bet) return;
+    if (nb === S.bet) return false;
     S.bet = nb; sfx.pick();
     renderBet(); renderPaytable(); save();
+    return true;
   }
   function holdRepeat(btn, fn) {
     let t1, t2;
@@ -399,13 +549,15 @@
       fn(); stop();
       let speed = 120, ticks = 0;
       t1 = setTimeout(function rep() {
-        fn(); ticks++;
+        if (!fn()) return stop(); ticks++;
         if (ticks === 10) speed = 60;
         if (ticks === 30) speed = 30;
         t1 = setTimeout(rep, speed);
       }, 450);
     });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, stop));
+    // Disabled buttons may never receive their own pointerup on iOS, so also listen on the window.
+    ['pointerup', 'pointercancel', 'blur'].forEach((ev) => window.addEventListener(ev, stop));
   }
   holdRepeat($('#betMinus'), () => changeBet(-BET_STEP));
   holdRepeat($('#betPlus'), () => changeBet(BET_STEP));
@@ -467,29 +619,52 @@
     save();
     animateBalance(before, S.balance);
 
+    drag = null; // end any drag in progress so it can't change cards mid-draw
     drawing = true; drawn = []; drawnSet = new Set(); results = null;
+    roundMult = 1; bonusNum = null;
+    // Pay against a copy of the cards taken now, so nothing done during the draw can change them.
+    const snap = {};
+    for (const i of playing) snap[i] = S.cards[i].slice();
     renderAll();
+
+    try {
+    const speedUp = auto ? S.autoSpeed : 1;
+
+    // Multiplier round?
+    if (Math.random() < MULT_CHANCE) {
+      let r = Math.random(), acc = 0;
+      roundMult = MULT_TABLE[MULT_TABLE.length - 1][0];
+      for (const [m, p] of MULT_TABLE) { acc += p; if (r < acc) { roundMult = m; break; } }
+      renderRoundInfo(); renderPaytable();
+      await showMultIntro(roundMult, speedUp);
+    }
 
     const numbers = randomPicks(DRAW_COUNT); // 20 unique numbers (sorted), then shuffle the reveal order
     for (let i = numbers.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [numbers[i], numbers[j]] = [numbers[j], numbers[i]]; }
-    const delay = (SPEEDS[S.speed] || SPEEDS.normal) / (auto ? S.autoSpeed : 1);
-    const pickedAnywhere = new Set(playing.flatMap((i) => S.cards[i]));
+    const bonusPick = numbers[Math.floor(Math.random() * DRAW_COUNT)]; // one drawn ball is the bonus ball
+    const delay = (SPEEDS[S.speed] || SPEEDS.normal) / speedUp;
+    const pickedAnywhere = new Set(playing.flatMap((i) => snap[i]));
 
     for (const n of numbers) {
       drawn.push(n); drawnSet.add(n);
+      if (n === bonusPick) bonusNum = n;
       renderTile(n, true);
       renderStrip(); renderCardBar(); renderMinis(); renderPaytable();
-      if (pickedAnywhere.has(n)) sfx.hit(); else sfx.ball();
+      if (n === bonusPick) { sfx.bonus(); renderRoundInfo(); }
+      else if (pickedAnywhere.has(n)) sfx.hit(); else sfx.ball();
       await sleep(delay);
     }
 
+    // Pay out: base payout × 2 if the card caught the bonus ball (and won) × round multiplier
     results = {};
     let total = 0, winners = 0;
     for (const i of playing) {
-      const card = S.cards[i];
+      const card = snap[i];
       const hits = hitsOn(card);
-      const win = (PAYTABLE[card.length][hits] || 0) * bet;
-      results[i] = { hits, win };
+      const base = (PAYTABLE[card.length][hits] || 0) * bet;
+      const bonus = base > 0 && card.includes(bonusNum);
+      const win = base * (bonus ? 2 : 1) * roundMult;
+      results[i] = { hits, win, bonus };
       total += win; if (win > 0) winners++;
     }
     drawing = false;
@@ -497,9 +672,19 @@
     S.balance += total;
     S.stats.won += total;
     S.stats.best = Math.max(S.stats.best, total);
+    if (total > 0) S.stats.wins++;
+
+    S.recent.unshift(numbers.slice());
+    if (S.recent.length > RECENT_MAX) S.recent.length = RECENT_MAX;
+    S.history.unshift({
+      t: Date.now(), cost, win: total, mult: roundMult, bonus: bonusNum, draw: numbers.slice(),
+      cards: playing.map((i) => ({ n: i + 1, nums: snap[i].slice(), hits: results[i].hits, win: results[i].win, bonus: results[i].bonus })),
+    });
+    if (S.history.length > HISTORY_MAX) S.history.length = HISTORY_MAX;
     save();
     renderAll();
     renderBalance(pre);
+    checkTrophies({ total, cost, playing, snap });
 
     const mult = total / cost;
     if (total > 0) animateBalance(pre, S.balance);
@@ -516,6 +701,28 @@
       toast('No luck this time — try again!');
     }
     if (auto) scheduleAuto(mult >= BIG_MULT ? AUTO_WAIT_BIG : AUTO_WAIT / S.autoSpeed);
+    } catch (err) {
+      // Safety net: never leave the game stuck mid-draw. Refund the bet.
+      console.error(err);
+      drawing = false; results = null;
+      S.balance += cost; S.stats.games--; S.stats.wagered -= cost;
+      save(); stopAuto(); renderAll();
+      toast('Something went wrong — your bet was refunded', 3500);
+    }
+  }
+
+  // Big "3× MULTIPLIER!" flash before the draw
+  function showMultIntro(m, speedUp) {
+    const el = $('#multIntro');
+    el.innerHTML = `<div class="mi-x">${m}×</div><div class="mi-t">MULTIPLIER ROUND!</div><div class="mi-s">All wins this game are ×${m}</div>`;
+    el.classList.remove('hidden');
+    void el.offsetWidth;
+    el.classList.add('show');
+    sfx.mult();
+    return sleep(1800 / speedUp).then(() => {
+      el.classList.remove('show');
+      return sleep(250).then(() => el.classList.add('hidden'));
+    });
   }
 
   // Auto play speed: 1x -> 2x -> 3x (faster draws and shorter gaps between games)
@@ -608,18 +815,139 @@
   }
   $('#celebrate').addEventListener('click', hideCelebration);
 
-  // ---------- Daily bonus ----------
-  function showBonus() { if (bonusAvailable()) $('#bonusModal').classList.remove('hidden'); }
+  // ---------- Trophies ----------
+  const TROPHIES = [
+    { id: 'first_game', icon: '🎲', name: 'First Game', desc: 'Play your first game' },
+    { id: 'first_win', icon: '🎉', name: 'Winner!', desc: 'Win any amount' },
+    { id: 'games_100', icon: '💯', name: 'Regular', desc: 'Play 100 games' },
+    { id: 'games_1000', icon: '🎖️', name: 'Keno Pro', desc: 'Play 1,000 games' },
+    { id: 'wins_100', icon: '🍀', name: 'Lucky Streak', desc: 'Win 100 games' },
+    { id: 'catch_6', icon: '🎯', name: 'Sharp Eye', desc: 'Catch 6 numbers on one card' },
+    { id: 'catch_8', icon: '🦅', name: 'Eagle Eye', desc: 'Catch 8 numbers on one card' },
+    { id: 'catch_10', icon: '🏅', name: 'Perfect 10', desc: 'Catch all 10 on a 10-spot card' },
+    { id: 'sweep', icon: '🧹', name: 'Clean Sweep', desc: 'Catch every number on a card with 5+ picks' },
+    { id: 'zero_win', icon: '🙃', name: 'Lucky Zero', desc: 'Win by catching 0 on a 10-spot card' },
+    { id: 'big_win', icon: '💰', name: 'Big Winner', desc: 'Win 10× your bet' },
+    { id: 'mega_win', icon: '👑', name: 'Mega Winner', desc: 'Win 100× your bet' },
+    { id: 'mult_win', icon: '⚡', name: 'Multiplied', desc: 'Win during a multiplier round' },
+    { id: 'mult_10', icon: '🌩️', name: 'Lightning', desc: 'Get a 10× multiplier round' },
+    { id: 'bonus_win', icon: '✨', name: 'Bonus Ball', desc: 'Double a win with the bonus ball' },
+    { id: 'card_shark', icon: '🃏', name: 'Card Shark', desc: 'Play 20 cards at once' },
+    { id: 'high_roller', icon: '💎', name: 'High Roller', desc: 'Reach $1,000 in credits' },
+    { id: 'streak_7', icon: '🔥', name: 'Week Streak', desc: 'Collect the daily bonus 7 days in a row' },
+    { id: 'streak_30', icon: '🌟', name: 'Month Streak', desc: 'Collect the daily bonus 30 days in a row' },
+    { id: 'planner', icon: '⭐', name: 'Planner', desc: 'Save a set of numbers' },
+  ];
+  const achQueue = [];
+  let achShowing = false;
+  function unlock(id) {
+    if (S.ach[id]) return;
+    const t = TROPHIES.find((x) => x.id === id);
+    if (!t) return;
+    S.ach[id] = today();
+    save();
+    achQueue.push(t);
+    if (!achShowing) nextAch();
+  }
+  function nextAch() {
+    const t = achQueue.shift();
+    const el = $('#achToast');
+    if (!t) { achShowing = false; return; }
+    achShowing = true;
+    el.innerHTML = `<span class="ai">${t.icon}</span><div><small>Trophy unlocked!</small><b>${t.name}</b></div>`;
+    el.classList.add('show');
+    sfx.trophy();
+    setTimeout(() => { el.classList.remove('show'); setTimeout(nextAch, 400); }, 3000);
+  }
+  function checkTrophies({ total, cost, playing, snap }) {
+    const st = S.stats;
+    unlock('first_game');
+    if (total > 0) unlock('first_win');
+    if (st.games >= 100) unlock('games_100');
+    if (st.games >= 1000) unlock('games_1000');
+    if (st.wins >= 100) unlock('wins_100');
+    for (const i of playing) {
+      const card = snap[i], r = results[i];
+      if (r.hits >= 6) unlock('catch_6');
+      if (r.hits >= 8) unlock('catch_8');
+      if (card.length === 10 && r.hits === 10) unlock('catch_10');
+      if (card.length >= 5 && r.hits === card.length) unlock('sweep');
+      if (card.length === 10 && r.hits === 0 && r.win > 0) unlock('zero_win');
+      if (r.bonus) unlock('bonus_win');
+    }
+    if (total >= cost * BIG_MULT) unlock('big_win');
+    if (total >= cost * MEGA_MULT) unlock('mega_win');
+    if (roundMult > 1 && total > 0) unlock('mult_win');
+    if (roundMult >= 10) unlock('mult_10');
+    if (playing.length >= 20) unlock('card_shark');
+    if (S.balance >= 100000) unlock('high_roller');
+  }
+  function renderTrophies() {
+    const got = TROPHIES.filter((t) => S.ach[t.id]).length;
+    $('#trophyCount').textContent = `${got} / ${TROPHIES.length}`;
+    $('#trophyList').innerHTML = TROPHIES.map((t) => {
+      const d = S.ach[t.id];
+      return `<div class="trophy${d ? ' got' : ''}"><div class="ti">${d ? t.icon : '🔒'}</div><b>${t.name}</b><span>${t.desc}</span>${d ? `<small>${d}</small>` : ''}</div>`;
+    }).join('');
+  }
+  $('#trophyBtn').addEventListener('click', () => { renderTrophies(); openSheet('#trophySheet'); });
+
+  // ---------- History ----------
+  function renderHistory() {
+    const list = $('#historyList');
+    if (!S.history.length) { list.innerHTML = '<div class="empty-note">No games yet. Your last 30 games will show up here.</div>'; return; }
+    list.innerHTML = S.history.map((g, gi) => {
+      const when = new Date(g.t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const net = g.win - g.cost;
+      const tags = (g.mult > 1 ? `<span class="tag mult">⚡ ${g.mult}×</span>` : '') + (g.cards.some((c) => c.bonus) ? '<span class="tag bonus">✨ Bonus</span>' : '');
+      const drawSet = new Set(g.draw);
+      const cards = g.cards.map((c) => `
+        <div class="h-card${c.win > 0 ? ' won' : ''}">
+          <span class="h-cn">Card ${c.n}</span>
+          <span class="h-nums">${c.nums.map((n) => `<i class="${drawSet.has(n) ? 'hit' : ''}">${n}</i>`).join('')}</span>
+          <span class="h-res">Caught ${c.hits}${c.win > 0 ? ` · <b>${money(c.win)}</b>` : ''}</span>
+        </div>`).join('');
+      return `<details class="h-game${g.win > 0 ? ' won' : ''}">
+        <summary><span class="h-when">${when}</span>${tags}
+          <span class="h-sum">Bet ${money(g.cost)} · ${g.win > 0 ? `Won <b>${money(g.win)}</b>` : 'No win'}</span>
+          <span class="h-net ${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : '−'}${money(Math.abs(net))}</span></summary>
+        <div class="h-draw">${g.draw.slice().sort((a, b) => a - b).map((n) => `<i class="${n === g.bonus ? 'bonus' : ''}">${n}</i>`).join('')}</div>
+        ${cards}
+      </details>`;
+    }).join('');
+  }
+  $('#historyBtn').addEventListener('click', () => { renderHistory(); openSheet('#historySheet'); });
+
+  // ---------- Daily bonus (grows with the streak) ----------
+  function showBonus() {
+    if (!bonusAvailable()) return;
+    const day = nextStreak(), amt = streakBonus(day);
+    let dots = '';
+    for (let d = 1; d <= 7; d++) {
+      const on = d <= Math.min(day, 7);
+      dots += `<div class="sd${on ? ' on' : ''}${d === Math.min(day, 7) ? ' today' : ''}"><b>${d === 7 ? '7+' : d}</b><span>${money(streakBonus(d)).replace('.00', '')}</span></div>`;
+    }
+    $('#streakDots').innerHTML = dots;
+    $('#bonusText').textContent = day > 1
+      ? `🔥 ${day}-day streak! Come back tomorrow for ${money(streakBonus(day + 1)).replace('.00', '')}.`
+      : (S.streak > 0 ? 'Your streak restarted — come back every day to grow your bonus!' : 'Come back every day to grow your bonus!');
+    $('#collectLabel').textContent = `Collect ${money(amt).replace('.00', '')}`;
+    $('#bonusModal').classList.remove('hidden');
+  }
   $('#bonusBtn').addEventListener('click', showBonus);
   $('#collectBonus').addEventListener('click', () => {
     if (!bonusAvailable()) return $('#bonusModal').classList.add('hidden');
     ensureAudio();
+    const day = nextStreak(), amt = streakBonus(day);
     const before = S.balance;
-    S.balance += BONUS; S.lastBonus = today();
+    S.balance += amt; S.lastBonus = today(); S.streak = day;
     save();
     $('#bonusModal').classList.add('hidden');
     animateBalance(before, S.balance);
     renderBonus(); sfx.win(); confetti(60);
+    if (day >= 7) unlock('streak_7');
+    if (day >= 30) unlock('streak_30');
+    if (S.balance >= 100000) unlock('high_roller');
     if (!S.seenHelp) {
       S.seenHelp = true; save();
       setTimeout(() => toast('Tap or drag across numbers to pick up to 10', 3500), 900);
@@ -654,12 +982,16 @@
       `<button class="opt${s.id === S.sym ? ' on' : ''}" data-sym="${s.id}"><div class="pair">${s.pick} → ${s.hit}</div>${s.name}</button>`).join('');
     document.querySelectorAll('#speedOpt button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.speed));
     document.querySelectorAll('#soundOpt button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'on') === S.sound));
+    document.querySelectorAll('#textOpt button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.textSize));
+    document.querySelectorAll('#hcOpt button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'on') === S.showHC));
     const st = S.stats;
     $('#stats').innerHTML =
       `<div>Games played<b>${st.games.toLocaleString()}</b></div>` +
       `<div>Biggest win<b>${money(st.best)}</b></div>` +
       `<div>Total bet<b>${money(st.wagered)}</b></div>` +
-      `<div>Total won<b>${money(st.won)}</b></div>`;
+      `<div>Total won<b>${money(st.won)}</b></div>` +
+      `<div>Games won<b>${st.wins.toLocaleString()}</b></div>` +
+      `<div>Daily streak<b>🔥 ${S.streak} day${S.streak === 1 ? '' : 's'}</b></div>`;
   }
   $('#settingsBtn').addEventListener('click', () => { buildSettings(); $('#settings').classList.remove('hidden'); });
   $('#closeSettings').addEventListener('click', () => $('#settings').classList.add('hidden'));
@@ -669,7 +1001,11 @@
     const sy = e.target.closest('[data-sym]');
     const sp = e.target.closest('#speedOpt button');
     const so = e.target.closest('#soundOpt button');
-    if (bg) { S.bg = bg.dataset.bg; applyTheme(); }
+    const tx = e.target.closest('#textOpt button');
+    const hc = e.target.closest('#hcOpt button');
+    if (tx) { S.textSize = +tx.dataset.v; applyTextSize(); }
+    else if (hc) { S.showHC = hc.dataset.v === 'on'; renderHotCold(); requestAnimationFrame(layout); }
+    else if (bg) { S.bg = bg.dataset.bg; applyTheme(); }
     else if (sy) { S.sym = sy.dataset.sym; renderBoard(); }
     else if (sp) S.speed = sp.dataset.v;
     else if (so) { S.sound = so.dataset.v === 'on'; ensureAudio(); sfx.pick(); }
@@ -679,17 +1015,33 @@
 
   // ---------- Misc iOS niceties ----------
   document.addEventListener('pointerdown', ensureAudio, { passive: true });
+  document.addEventListener('pointerup', ensureAudio, { passive: true });
+  document.addEventListener('touchend', ensureAudio, { passive: true });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('dblclick', (e) => e.preventDefault());
 
   const isDev = ['localhost', '127.0.0.1'].includes(location.hostname);
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !isDev) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // Update notice: when a new version finishes downloading, offer a one-tap refresh.
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // The very first install also fires this; only later ones are real updates.
+      if (!hadController) { hadController = true; return; }
+      $('#updateBar').classList.remove('hidden');
+    });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
   }
+  $('#updateBar').addEventListener('click', () => {
+    if (drawing) return toast('Finish this game first, then tap to update');
+    location.reload();
+  });
 
   // ---------- Start ----------
   if (S.active >= S.numCards) S.active = 0;
   applyTheme();
+  applyTextSize();
   renderAll();
   layout();
   checkBonus();

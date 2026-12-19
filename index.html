@@ -18,15 +18,21 @@
 <div id="app">
   <header class="topbar">
     <div class="brand">KENO</div>
+    <div id="roundInfo" class="round-info"></div>
     <div class="balance"><span class="label">Credits</span><span id="balance">$0.00</span></div>
     <button id="bonusBtn" class="pill bonus">🎁 Daily $100</button>
+    <button id="trophyBtn" class="icon-btn" aria-label="Trophies">🏆</button>
+    <button id="historyBtn" class="icon-btn" aria-label="History">📜</button>
     <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙️</button>
   </header>
 
   <main class="layout">
     <section id="playArea" class="play-area">
       <div id="drawStrip" class="draw-strip"></div>
-      <div id="boardWrap" class="board-wrap"><div id="board" class="board"></div></div>
+      <div id="boardWrap" class="board-wrap">
+        <div id="board" class="board"></div>
+        <div id="hotCold" class="hot-cold"></div>
+      </div>
     </section>
 
     <aside class="side">
@@ -55,10 +61,12 @@
             <button id="nextCard" class="round-btn multi-only" aria-label="Next card">›</button>
           </div>
           <div class="card-actions">
-            <button id="quickPick" class="pill">🎲 Quick Pick</button>
-            <button id="qpAll" class="pill multi-only">🎲 Pick All</button>
-            <button id="copyAll" class="pill multi-only">📋 Copy All</button>
+            <button id="quickPick" class="pill">🎲 Quick</button>
+            <button id="qpAll" class="pill multi-only">🎲 All</button>
+            <button id="copyAll" class="pill multi-only">📋 Copy</button>
             <button id="clearCard" class="pill">✖ Clear</button>
+            <button id="undoBtn" class="pill">↩ Undo</button>
+            <button id="setsBtn" class="pill">⭐ Sets</button>
           </div>
         </div>
         <div id="miniPanel" class="panel">
@@ -86,8 +94,12 @@
     <div id="symOptions" class="options"></div>
     <h3>Draw speed</h3>
     <div id="speedOpt" class="segmented"><button data-v="slow">Relaxed</button><button data-v="normal">Normal</button><button data-v="fast">Fast</button></div>
+    <h3>Text size</h3>
+    <div id="textOpt" class="segmented"><button data-v="1">Normal</button><button data-v="1.15">Large</button><button data-v="1.3">Extra large</button></div>
     <h3>Sound</h3>
     <div id="soundOpt" class="segmented"><button data-v="on">On</button><button data-v="off">Off</button></div>
+    <h3>Hot &amp; cold numbers</h3>
+    <div id="hcOpt" class="segmented"><button data-v="on">Show</button><button data-v="off">Hide</button></div>
     <h3>Stats</h3>
     <div id="stats" class="stats"></div>
   </div>
@@ -97,10 +109,41 @@
   <div class="sheet center">
     <div class="big-emoji">🎁</div>
     <h2>Daily Bonus!</h2>
-    <p>Here are your free $100 credits for today.</p>
-    <button id="collectBonus" class="play-btn"><span>Collect $100</span></button>
+    <div id="streakDots" class="streak-dots"></div>
+    <p id="bonusText">Here are your free credits for today.</p>
+    <button id="collectBonus" class="play-btn"><span id="collectLabel">Collect $100</span></button>
   </div>
 </div>
+
+<div id="setsSheet" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>⭐ Saved Sets</h2><button class="round-btn close-sheet" aria-label="Close">✕</button></div>
+    <p class="sheet-note">Save the numbers on your current card to use again later.</p>
+    <div class="set-save">
+      <input id="setName" type="text" maxlength="24" placeholder="Name it (e.g. Birthdays)" autocomplete="off">
+      <button id="saveSet" class="pill save">Save card</button>
+    </div>
+    <div id="setList" class="set-list"></div>
+  </div>
+</div>
+
+<div id="trophySheet" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>🏆 Trophies <small id="trophyCount"></small></h2><button class="round-btn close-sheet" aria-label="Close">✕</button></div>
+    <div id="trophyList" class="trophy-list"></div>
+  </div>
+</div>
+
+<div id="historySheet" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>📜 Recent Games</h2><button class="round-btn close-sheet" aria-label="Close">✕</button></div>
+    <div id="historyList" class="history-list"></div>
+  </div>
+</div>
+
+<div id="multIntro" class="mult-intro hidden"></div>
+<div id="achToast" class="ach-toast"></div>
+<button id="updateBar" class="update-bar hidden">✨ A new version is ready — tap to update</button>
 
 <div id="winBanner" class="win-banner"></div>
 <div id="celebrate" class="celebrate hidden">
