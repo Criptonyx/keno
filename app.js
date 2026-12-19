@@ -26,6 +26,7 @@
     { id: 'midnight', name: 'Midnight', color: '#0f0c29', css: 'radial-gradient(1.5px 1.5px at 20% 30%,#fff8,transparent),radial-gradient(1.5px 1.5px at 70% 20%,#fff8,transparent),radial-gradient(1px 1px at 40% 70%,#fff8,transparent),radial-gradient(1.5px 1.5px at 85% 60%,#fff8,transparent),radial-gradient(1px 1px at 10% 85%,#fff8,transparent),linear-gradient(160deg,#0f0c29 0%,#302b63 55%,#24243e 100%)' },
     { id: 'vegas', name: 'Gold', color: '#2a1f00', css: 'linear-gradient(160deg,#1a1a1a 0%,#4a3600 55%,#8a6a10 100%)' },
     { id: 'rose', name: 'Rose', color: '#6d2846', css: 'linear-gradient(160deg,#6d2846 0%,#b0506e 55%,#d98c8c 100%)' },
+    { id: 'aurora', name: 'Northern Lights', color: '#0b1d3a', anim: true, css: 'linear-gradient(120deg,#0b1d3a 0%,#0f4c5c 25%,#1b998b 45%,#5b2a86 70%,#0b1d3a 100%)' },
   ];
 
   const SYMBOLS = [
@@ -37,6 +38,7 @@
     { id: 'lucky', name: 'Lucky', pick: '🍀', hit: '💰' },
     { id: 'gems', name: 'Gems', pick: '💎', hit: '👑' },
     { id: 'butterfly', name: 'Butterflies', pick: '🦋', hit: '🌈' },
+    { id: 'fireworks', name: 'Fireworks', pick: '🎆', hit: '🎇' },
   ];
 
   const MAX_PICKS = 10;
@@ -53,6 +55,7 @@
     cards: Array.from({ length: 20 }, () => []),
     speed: 'normal', autoSpeed: 1, sound: true, seenHelp: false,
     textSize: 1, showHC: true,
+    xp: 0, spins: 0, boardStyle: 'classic', ballStyle: 'classic', winSound: 'classic',
     streak: 0,      // consecutive days the daily bonus was collected
     sets: [],       // saved number sets: { name, nums }
     history: [],    // recent games, newest first
@@ -101,7 +104,8 @@
   const MULT_TABLE = [[2, 0.5], [3, 0.3], [5, 0.15], [10, 0.05]];
   const HISTORY_MAX = 30, RECENT_MAX = 50;
   // Daily bonus grows with the streak: $100, $125, ... up to $250 on day 7+
-  const streakBonus = (day) => 10000 + 2500 * (Math.min(day, 7) - 1);
+  let maxBet = () => BET_MAX, bonusCap = () => 25000, multChance = () => MULT_CHANCE; // replaced by level perks below
+  const streakBonus = (day) => Math.min(10000 + 2500 * (day - 1), bonusCap());
 
   // ---------- Helpers ----------
   const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -146,7 +150,17 @@
     pick: () => tone(700, 0.05, 'sine', 0.07),
     ball: () => tone(380 + Math.random() * 90, 0.07, 'triangle', 0.1),
     hit: () => { tone(880, 0.12, 'sine', 0.16); tone(1320, 0.16, 'sine', 0.1, 0.06); },
-    win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.22, 'triangle', 0.14, i * 0.1)),
+    win: () => (S.winSound === 'slots' ? sfx.slots() : [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.22, 'triangle', 0.14, i * 0.1))),
+    slots: () => {
+      for (let i = 0; i < 10; i++) tone(600 + i * 120, 0.06, 'square', 0.05, i * 0.05);
+      [1047, 1319, 1568].forEach((f, i) => tone(f, 0.4, 'triangle', 0.12, 0.55 + i * 0.12));
+      for (let i = 0; i < 8; i++) tone(2000 + Math.random() * 800, 0.04, 'square', 0.03, 0.95 + i * 0.06);
+    },
+    levelup: () => {
+      [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => tone(f, 0.18, 'triangle', 0.14, i * 0.07));
+      [784, 1047, 1319].forEach((f) => tone(f, 0.9, 'sine', 0.08, 0.45));
+    },
+    tick: (when) => tone(1300, 0.02, 'square', 0.04, when),
     big: (at = 0) => {
       [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.25, 'triangle', 0.16, at + i * 0.12));
       [523, 659, 784, 1047].forEach((f) => tone(f, 1.0, 'triangle', 0.08, at + 0.9));
@@ -174,7 +188,7 @@
   }
   const strip = $('#drawStrip');
   const balls = [];
-  for (let i = 0; i < DRAW_COUNT; i++) { const b = document.createElement('div'); b.className = 'ball'; strip.appendChild(b); balls.push(b); }
+  for (let i = 0; i < DRAW_COUNT; i++) { const b = document.createElement('div'); b.className = 'ball'; b.style.setProperty('--h', i * 18); strip.appendChild(b); balls.push(b); }
 
   // ---------- Rendering ----------
   function renderTile(n, pop) {
@@ -273,7 +287,7 @@
     $('#betValue').textContent = money(S.bet);
     $('#totalBet').textContent = `${money(S.bet * n)}` + (S.numCards > 1 ? ` (${n} card${n === 1 ? '' : 's'})` : '');
     $('#betMinus').disabled = drawing || S.bet <= BET_MIN;
-    $('#betPlus').disabled = drawing || S.bet >= BET_MAX;
+    $('#betPlus').disabled = drawing || S.bet >= maxBet();
     if (auto) {
       const secs = autoAt ? Math.max(1, Math.ceil((autoAt - Date.now()) / 1000)) : 0;
       $('#playSub').textContent = secs ? `Next in ${secs}s · tap to stop` : 'Tap to stop';
@@ -319,6 +333,7 @@
     const b = bgTheme();
     document.documentElement.style.setProperty('--bg', b.css);
     document.documentElement.style.background = b.color;
+    document.body.classList.toggle('anim-bg', !!b.anim);
     document.querySelector('meta[name="theme-color"]').content = b.color;
   }
 
@@ -484,9 +499,9 @@
 
   // ---------- Saved sets ----------
   function openSheet(id) { $(id).classList.remove('hidden'); }
-  function closeSheets() { document.querySelectorAll('#setsSheet, #trophySheet, #historySheet').forEach((s) => s.classList.add('hidden')); }
+  function closeSheets() { document.querySelectorAll('#setsSheet, #trophySheet, #historySheet, #levelsSheet, #spinSheet').forEach((s) => s.classList.add('hidden')); }
   document.querySelectorAll('.close-sheet').forEach((b) => b.addEventListener('click', closeSheets));
-  ['#setsSheet', '#trophySheet', '#historySheet'].forEach((id) =>
+  ['#setsSheet', '#trophySheet', '#historySheet', '#levelsSheet', '#spinSheet'].forEach((id) =>
     $(id).addEventListener('click', (e) => { if (e.target.id === id.slice(1)) closeSheets(); }));
 
   function renderSets() {
@@ -535,7 +550,7 @@
 
   // ---------- Bet stepper (hold to repeat) ----------
   function changeBet(d) {
-    const nb = Math.min(BET_MAX, Math.max(BET_MIN, S.bet + d));
+    const nb = Math.min(maxBet(), Math.max(BET_MIN, S.bet + d));
     if (nb === S.bet) return false;
     S.bet = nb; sfx.pick();
     renderBet(); renderPaytable(); save();
@@ -569,7 +584,7 @@
     const start = performance.now(), dur = 900;
     (function step(now) {
       const p = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - p, 3);
-      renderBalance(Math.round(from + (to - from) * e));
+      renderBalance(p < 1 ? Math.round(from + (to - from) * e) : S.balance); // end on the real balance
       if (p < 1) requestAnimationFrame(step);
     })(start);
   }
@@ -631,7 +646,7 @@
     const speedUp = auto ? S.autoSpeed : 1;
 
     // Multiplier round?
-    if (Math.random() < MULT_CHANCE) {
+    if (Math.random() < multChance()) {
       let r = Math.random(), acc = 0;
       roundMult = MULT_TABLE[MULT_TABLE.length - 1][0];
       for (const [m, p] of MULT_TABLE) { acc += p; if (r < acc) { roundMult = m; break; } }
@@ -700,6 +715,13 @@
     } else if (!auto) {
       toast('No luck this time — try again!');
     }
+    let xp = 10;
+    if (total > 0) xp += 5;
+    if (Object.values(results).some((r) => r.bonus)) xp += 10;
+    if (roundMult > 1) xp += 5;
+    if (mult >= BIG_MULT) xp += 25;
+    if (mult >= MEGA_MULT) xp += 100;
+    addXp(xp);
     if (auto) scheduleAuto(mult >= BIG_MULT ? AUTO_WAIT_BIG : AUTO_WAIT / S.autoSpeed);
     } catch (err) {
       // Safety net: never leave the game stuck mid-draw. Refund the bet.
@@ -826,6 +848,8 @@
     { id: 'catch_8', icon: '🦅', name: 'Eagle Eye', desc: 'Catch 8 numbers on one card' },
     { id: 'catch_10', icon: '🏅', name: 'Perfect 10', desc: 'Catch all 10 on a 10-spot card' },
     { id: 'sweep', icon: '🧹', name: 'Clean Sweep', desc: 'Catch every number on a card with 5+ picks' },
+    { id: 'level_10', icon: '🔟', name: 'Rising Star', desc: 'Reach level 10' },
+    { id: 'level_30', icon: '💫', name: 'Keno Royalty', desc: 'Reach level 30' },
     { id: 'zero_win', icon: '🙃', name: 'Lucky Zero', desc: 'Win by catching 0 on a 10-spot card' },
     { id: 'big_win', icon: '💰', name: 'Big Winner', desc: 'Win 10× your bet' },
     { id: 'mega_win', icon: '👑', name: 'Mega Winner', desc: 'Win 100× your bet' },
@@ -846,6 +870,7 @@
     if (!t) return;
     S.ach[id] = today();
     save();
+    setTimeout(() => addXp(25), 0);
     achQueue.push(t);
     if (!achShowing) nextAch();
   }
@@ -945,6 +970,7 @@
     $('#bonusModal').classList.add('hidden');
     animateBalance(before, S.balance);
     renderBonus(); sfx.win(); confetti(60);
+    addXp(20);
     if (day >= 7) unlock('streak_7');
     if (day >= 30) unlock('streak_30');
     if (S.balance >= 100000) unlock('high_roller');
@@ -974,12 +1000,218 @@
     toast('🤫 Secret bonus! +$100');
   });
 
+  // ---------- Levels & XP ----------
+  // What unlocks at each level. t = type, id = which item, v = value for perks.
+  const LEVEL_UNLOCKS = {
+    2: [{ t: 'sym', id: 'hearts' }],
+    3: [{ t: 'bg', id: 'sunset' }],
+    4: [{ t: 'sym', id: 'flowers' }],
+    5: [{ t: 'spin' }, { t: 'title', name: 'Regular' }],
+    6: [{ t: 'bg', id: 'forest' }],
+    7: [{ t: 'sym', id: 'cats' }],
+    8: [{ t: 'maxbet', v: 2500 }],
+    9: [{ t: 'bg', id: 'berry' }],
+    10: [{ t: 'spin' }, { t: 'sym', id: 'dogs' }, { t: 'title', name: 'Lucky Star' }, { t: 'badge', id: 'silver' }],
+    12: [{ t: 'bg', id: 'midnight' }],
+    14: [{ t: 'sym', id: 'lucky' }],
+    15: [{ t: 'spin' }, { t: 'bonuscap', v: 30000 }, { t: 'sound', id: 'slots' }],
+    17: [{ t: 'bg', id: 'rose' }],
+    20: [{ t: 'spin' }, { t: 'sym', id: 'gems' }, { t: 'title', name: 'High Roller' }, { t: 'badge', id: 'gold' }, { t: 'maxbet', v: 5000 }],
+    23: [{ t: 'bg', id: 'vegas' }],
+    25: [{ t: 'spin' }, { t: 'sym', id: 'butterfly' }, { t: 'multchance', v: 0.18 }],
+    30: [{ t: 'spin' }, { t: 'bg', id: 'aurora' }, { t: 'sym', id: 'fireworks' }, { t: 'title', name: 'Keno Queen' }, { t: 'badge', id: 'diamond' }],
+    40: [{ t: 'spin' }, { t: 'board', id: 'royal' }, { t: 'bonuscap', v: 40000 }, { t: 'multchance', v: 0.20 }],
+    50: [{ t: 'spin' }, { t: 'title', name: 'Legend' }, { t: 'balls', id: 'rainbow' }],
+  };
+  // XP needed to go from level L to L+1: quick at first, slower later.
+  const levelCost = (L) => Math.round(30 + 15 * Math.pow(L - 1, 1.4));
+  function levelInfo(xp = S.xp) {
+    let L = 1, into = xp, need = levelCost(1);
+    while (into >= need) { into -= need; L++; need = levelCost(L); }
+    return { level: L, into, need };
+  }
+  let curLevel = 1;
+  const unlocksUpTo = (L) => Object.entries(LEVEL_UNLOCKS).filter(([l]) => +l <= L).flatMap(([, u]) => u);
+  function unlockLevel(type, id) {
+    for (const [l, us] of Object.entries(LEVEL_UNLOCKS)) if (us.some((u) => u.t === type && u.id === id)) return +l;
+    return 1; // not in the path = available from the start
+  }
+  const isUnlocked = (type, id) => unlockLevel(type, id) <= curLevel;
+  const perk = (type, base) => unlocksUpTo(curLevel).filter((u) => u.t === type).reduce((m, u) => Math.max(m, u.v), base);
+  maxBet = () => perk('maxbet', BET_MAX);
+  bonusCap = () => perk('bonuscap', 25000);
+  multChance = () => perk('multchance', MULT_CHANCE);
+  const titleFor = (L) => { const t = unlocksUpTo(L).filter((u) => u.t === 'title').pop(); return t ? t.name : 'Beginner'; };
+  const tierFor = (L) => { const t = unlocksUpTo(L).filter((u) => u.t === 'badge').pop(); return t ? t.id : 'bronze'; };
+  const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  function describe(u) {
+    switch (u.t) {
+      case 'bg': return `🎨 ${BACKGROUNDS.find((b) => b.id === u.id).name} background`;
+      case 'sym': { const s = SYMBOLS.find((x) => x.id === u.id); return `${s.pick} ${s.name} markers`; }
+      case 'spin': return '🎡 A free Lucky Spin';
+      case 'title': return `🏷️ New title: ${u.name}`;
+      case 'badge': return `🏅 ${cap1(u.id)} level badge`;
+      case 'maxbet': return `💵 Max bet raised to ${money(u.v)}`;
+      case 'bonuscap': return `🎁 Daily bonus can grow to ${money(u.v)}`;
+      case 'multchance': return `⚡ More multiplier rounds (${Math.round(u.v * 100)}%)`;
+      case 'sound': return '🎰 Slot machine win sound';
+      case 'board': return '👑 Royal gold board';
+      case 'balls': return '🌈 Rainbow balls';
+      default: return '';
+    }
+  }
+  const levelGift = (L) => Math.min(2500 * L, 50000); // $25 × level, up to $500
+
+  function renderLevel() {
+    const i = levelInfo();
+    const b = $('#levelBadge');
+    b.className = `level-badge tier-${tierFor(i.level)}`;
+    b.innerHTML = `<span class="lv">Lv ${i.level}</span><span class="lt">${titleFor(i.level)}</span>` +
+      `<span class="lbar"><i style="width:${Math.round((i.into / i.need) * 100)}%"></i></span>`;
+  }
+  function xpPop(n) {
+    const p = document.createElement('span');
+    p.className = 'xp-pop'; p.textContent = `+${n} XP`;
+    $('.brand-wrap').appendChild(p);
+    setTimeout(() => p.remove(), 1600);
+  }
+
+  const levelQueue = [];
+  let levelShowing = false, luTimer = null;
+  function addXp(n) {
+    if (!(n > 0)) return;
+    const before = curLevel;
+    S.xp += n;
+    curLevel = levelInfo().level;
+    for (let L = before + 1; L <= curLevel; L++) {
+      const gift = levelGift(L);
+      S.balance += gift;
+      const us = LEVEL_UNLOCKS[L] || [];
+      S.spins += us.filter((u) => u.t === 'spin').length;
+      levelQueue.push({ L, gift, us });
+    }
+    save();
+    renderLevel(); xpPop(n);
+    if (curLevel > before) {
+      renderBalance(); renderBet(); renderBonus(); renderSpinBtn();
+      if (curLevel >= 10) unlock('level_10');
+      if (curLevel >= 30) unlock('level_30');
+      pumpLevelUps();
+    }
+  }
+  function pumpLevelUps() {
+    if (levelShowing || !levelQueue.length) return;
+    // Wait for any big-win celebration to finish first.
+    if (!$('#celebrate').classList.contains('hidden')) { setTimeout(pumpLevelUps, 600); return; }
+    const { L, gift, us } = levelQueue.shift();
+    levelShowing = true;
+    const el = $('#levelUp');
+    el.querySelector('.lu-num').textContent = L;
+    el.querySelector('.lu-title').textContent = titleFor(L);
+    el.querySelector('.lu-list').innerHTML = us.map((u) => `<li>${describe(u)}</li>`).join('') +
+      `<li>💵 Level gift: <b>${money(gift)}</b></li>`;
+    $('#luSpin').classList.toggle('hidden', !us.some((u) => u.t === 'spin'));
+    el.classList.remove('hidden');
+    void el.offsetWidth; el.classList.add('show');
+    sfx.levelup(); confetti(90); confetti(30, ['⭐', '🌟', '✨']);
+    clearTimeout(luTimer);
+    if (auto) luTimer = setTimeout(closeLevelUp, 5000); // don't hold up auto play
+  }
+  function closeLevelUp() {
+    clearTimeout(luTimer);
+    const el = $('#levelUp');
+    el.classList.remove('show');
+    setTimeout(() => { el.classList.add('hidden'); levelShowing = false; pumpLevelUps(); }, 250);
+  }
+  $('#luClose').addEventListener('click', closeLevelUp);
+  $('#luSpin').addEventListener('click', () => { closeLevelUp(); openSpin(); });
+
+  function renderLevelsSheet() {
+    const i = levelInfo();
+    $('#levelHead').innerHTML = `
+      <div class="lh-badge tier-${tierFor(i.level)}"><b>${i.level}</b><span>${titleFor(i.level)}</span></div>
+      <div class="lh-info">
+        <div class="lh-bar"><i style="width:${Math.round((i.into / i.need) * 100)}%"></i></div>
+        <div class="lh-xp">${i.into.toLocaleString()} / ${i.need.toLocaleString()} XP to level ${i.level + 1}</div>
+        <div class="lh-how">Earn XP: each game +10 · win +5 · bonus ball +10 · multiplier round +5 · big win +25 · daily bonus +20 · trophy +25</div>
+      </div>`;
+    $('#levelPath').innerHTML = Object.entries(LEVEL_UNLOCKS).map(([l, us]) => {
+      const L = +l, cls = L <= i.level ? 'done' : (L === Object.keys(LEVEL_UNLOCKS).map(Number).find((x) => x > i.level) ? 'next' : '');
+      return `<div class="lp-row ${cls}"><div class="lp-lv">${L <= i.level ? '✓' : `Lv ${L}`}</div><div class="lp-items">${us.map((u) => `<span>${describe(u)}</span>`).join('')}</div></div>`;
+    }).join('');
+  }
+  $('#levelBadge').addEventListener('click', () => { renderLevelsSheet(); openSheet('#levelsSheet'); });
+
+  // ---------- Lucky Spin ----------
+  const WHEEL = [
+    { v: 5000, w: 20, c: '#f59e0b' }, { v: 10000, w: 15, c: '#ec4899' }, { v: 7500, w: 18, c: '#3b82f6' }, { v: 20000, w: 8, c: '#10b981' },
+    { v: 5000, w: 20, c: '#8b5cf6' }, { v: 15000, w: 10, c: '#ef4444' }, { v: 50000, w: 2, c: '#facc15' }, { v: 10000, w: 15, c: '#06b6d4' },
+  ];
+  const SEG = 360 / WHEEL.length;
+  let wheelRot = 0, spinning = false;
+  (function buildWheel() {
+    const w = $('#wheel');
+    w.style.background = `conic-gradient(${WHEEL.map((s, i) => `${s.c} ${i * SEG}deg ${(i + 1) * SEG}deg`).join(',')})`;
+    w.innerHTML = WHEEL.map((s, i) => `<span style="--a:${i * SEG + SEG / 2}deg">${money(s.v).replace('.00', '')}</span>`).join('');
+  })();
+  function renderSpinBtn() {
+    $('#spinTop').classList.toggle('hidden', !S.spins);
+    $('#spinNum').textContent = S.spins > 1 ? `×${S.spins}` : '';
+  }
+  function renderSpinSheet() {
+    $('#spinCount').textContent = S.spins ? `You have ${S.spins} free spin${S.spins === 1 ? '' : 's'}!` : 'No spins left — reach the next spin level for more.';
+    $('#spinBtn').disabled = spinning || !S.spins;
+  }
+  function openSpin() { $('#spinResult').textContent = ''; renderSpinSheet(); openSheet('#spinSheet'); }
+  $('#spinTop').addEventListener('click', openSpin);
+  $('#spinBtn').addEventListener('click', () => {
+    if (spinning || !S.spins) return;
+    ensureAudio();
+    spinning = true; S.spins--; save(); renderSpinBtn(); renderSpinSheet();
+    $('#spinResult').textContent = '';
+    // Pick the prize by weight, then turn the wheel so it lands under the pointer.
+    let r = Math.random() * WHEEL.reduce((a, s) => a + s.w, 0), idx = 0;
+    for (; idx < WHEEL.length - 1; idx++) { r -= WHEEL[idx].w; if (r < 0) break; }
+    const target = 360 - (idx * SEG + SEG / 2) + (Math.random() - 0.5) * SEG * 0.6;
+    wheelRot += 360 * 6 + ((target - (wheelRot % 360)) % 360 + 360) % 360;
+    $('#wheel').style.transform = `rotate(${wheelRot}deg)`;
+    for (let k = 0; k < 34; k++) sfx.tick(Math.pow(k / 34, 2.2) * 4);
+    setTimeout(() => {
+      const prize = WHEEL[idx].v, before = S.balance;
+      S.balance += prize; save();
+      animateBalance(before, S.balance);
+      $('#spinResult').innerHTML = `You won <b>${money(prize)}</b>!`;
+      sfx.win(); confetti(prize >= 20000 ? 120 : 60);
+      if (prize >= 50000) confetti(60, ['💰', '🪙', '💎']);
+      spinning = false; renderSpinSheet();
+    }, 4300);
+  });
+
+  function enforceLocks() {
+    if (!isUnlocked('bg', S.bg)) S.bg = 'ocean';
+    if (!isUnlocked('sym', S.sym)) S.sym = 'stars';
+    if (!isUnlocked('board', S.boardStyle)) S.boardStyle = 'classic';
+    if (!isUnlocked('balls', S.ballStyle)) S.ballStyle = 'classic';
+    if (!isUnlocked('sound', S.winSound)) S.winSound = 'classic';
+    if (S.bet > maxBet()) S.bet = maxBet();
+  }
+  function applyLooks() {
+    document.body.classList.toggle('board-royal', S.boardStyle === 'royal');
+    document.body.classList.toggle('balls-rainbow', S.ballStyle === 'rainbow');
+  }
+
   // ---------- Settings ----------
   function buildSettings() {
-    $('#bgOptions').innerHTML = BACKGROUNDS.map((b) =>
-      `<button class="opt${b.id === S.bg ? ' on' : ''}" data-bg="${b.id}"><div class="sw" style="background:${b.css}"></div>${b.name}</button>`).join('');
-    $('#symOptions').innerHTML = SYMBOLS.map((s) =>
-      `<button class="opt${s.id === S.sym ? ' on' : ''}" data-sym="${s.id}"><div class="pair">${s.pick} → ${s.hit}</div>${s.name}</button>`).join('');
+    const lockTag = (l) => (l > curLevel ? `<div class="lock">🔒 Level ${l}</div>` : '');
+    $('#bgOptions').innerHTML = BACKGROUNDS.map((b) => { const l = unlockLevel('bg', b.id);
+      return `<button class="opt${b.id === S.bg ? ' on' : ''}${l > curLevel ? ' locked' : ''}" data-bg="${b.id}" data-lv="${l}"><div class="sw" style="background:${b.css}"></div>${b.name}${lockTag(l)}</button>`; }).join('');
+    $('#symOptions').innerHTML = SYMBOLS.map((s) => { const l = unlockLevel('sym', s.id);
+      return `<button class="opt${s.id === S.sym ? ' on' : ''}${l > curLevel ? ' locked' : ''}" data-sym="${s.id}" data-lv="${l}"><div class="pair">${s.pick} → ${s.hit}</div>${s.name}${lockTag(l)}</button>`; }).join('');
+    const seg = (sel, type, cur, items) => { $(sel).innerHTML = items.map(([v, label]) => { const l = unlockLevel(type, v), lk = l > curLevel;
+      return `<button data-v="${v}" data-lv="${l}" class="${cur === v ? 'on' : ''}${lk ? ' locked' : ''}">${lk ? '🔒 ' : ''}${label}${lk ? ` <small>Lv ${l}</small>` : ''}</button>`; }).join(''); };
+    seg('#boardOpt', 'board', S.boardStyle, [['classic', 'Classic'], ['royal', 'Royal gold']]);
+    seg('#ballOpt', 'balls', S.ballStyle, [['classic', 'Classic'], ['rainbow', 'Rainbow']]);
+    seg('#winOpt', 'sound', S.winSound, [['classic', 'Chime'], ['slots', 'Slot machine']]);
     document.querySelectorAll('#speedOpt button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.speed));
     document.querySelectorAll('#soundOpt button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'on') === S.sound));
     document.querySelectorAll('#textOpt button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.textSize));
@@ -991,7 +1223,9 @@
       `<div>Total bet<b>${money(st.wagered)}</b></div>` +
       `<div>Total won<b>${money(st.won)}</b></div>` +
       `<div>Games won<b>${st.wins.toLocaleString()}</b></div>` +
-      `<div>Daily streak<b>🔥 ${S.streak} day${S.streak === 1 ? '' : 's'}</b></div>`;
+      `<div>Daily streak<b>🔥 ${S.streak} day${S.streak === 1 ? '' : 's'}</b></div>` +
+      `<div>Level<b>⭐ ${curLevel} · ${titleFor(curLevel)}</b></div>` +
+      `<div>Total XP<b>${S.xp.toLocaleString()}</b></div>`;
   }
   $('#settingsBtn').addEventListener('click', () => { buildSettings(); $('#settings').classList.remove('hidden'); });
   $('#closeSettings').addEventListener('click', () => $('#settings').classList.add('hidden'));
@@ -1003,7 +1237,13 @@
     const so = e.target.closest('#soundOpt button');
     const tx = e.target.closest('#textOpt button');
     const hc = e.target.closest('#hcOpt button');
-    if (tx) { S.textSize = +tx.dataset.v; applyTextSize(); }
+    const lockedEl = e.target.closest('.locked');
+    if (lockedEl) { toast(`🔒 Unlocks at level ${lockedEl.dataset.lv}`); return; }
+    const bo = e.target.closest('#boardOpt button'), ba = e.target.closest('#ballOpt button'), wi = e.target.closest('#winOpt button');
+    if (bo) { S.boardStyle = bo.dataset.v; applyLooks(); }
+    else if (ba) { S.ballStyle = ba.dataset.v; applyLooks(); }
+    else if (wi) { S.winSound = wi.dataset.v; ensureAudio(); sfx.win(); }
+    else if (tx) { S.textSize = +tx.dataset.v; applyTextSize(); }
     else if (hc) { S.showHC = hc.dataset.v === 'on'; renderHotCold(); requestAnimationFrame(layout); }
     else if (bg) { S.bg = bg.dataset.bg; applyTheme(); }
     else if (sy) { S.sym = sy.dataset.sym; renderBoard(); }
@@ -1040,8 +1280,14 @@
 
   // ---------- Start ----------
   if (S.active >= S.numCards) S.active = 0;
+  curLevel = levelInfo().level;
+  enforceLocks();
+  save();
   applyTheme();
+  applyLooks();
   applyTextSize();
+  renderLevel();
+  renderSpinBtn();
   renderAll();
   layout();
   checkBonus();

@@ -17,10 +17,14 @@
 <body>
 <div id="app">
   <header class="topbar">
-    <div class="brand">KENO</div>
+    <div class="brand-wrap">
+      <div class="brand">KENO</div>
+      <button id="levelBadge" class="level-badge" aria-label="Levels"></button>
+    </div>
     <div id="roundInfo" class="round-info"></div>
     <div class="balance"><span class="label">Credits</span><span id="balance">$0.00</span></div>
     <button id="bonusBtn" class="pill bonus">🎁 Daily $100</button>
+    <button id="spinTop" class="pill spin hidden">🎡 Spin <b id="spinNum"></b></button>
     <button id="trophyBtn" class="icon-btn" aria-label="Trophies">🏆</button>
     <button id="historyBtn" class="icon-btn" aria-label="History">📜</button>
     <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙️</button>
@@ -94,6 +98,12 @@
     <div id="symOptions" class="options"></div>
     <h3>Draw speed</h3>
     <div id="speedOpt" class="segmented"><button data-v="slow">Relaxed</button><button data-v="normal">Normal</button><button data-v="fast">Fast</button></div>
+    <h3>Board style</h3>
+    <div id="boardOpt" class="segmented"></div>
+    <h3>Ball colors</h3>
+    <div id="ballOpt" class="segmented"></div>
+    <h3>Win sound</h3>
+    <div id="winOpt" class="segmented"></div>
     <h3>Text size</h3>
     <div id="textOpt" class="segmented"><button data-v="1">Normal</button><button data-v="1.15">Large</button><button data-v="1.3">Extra large</button></div>
     <h3>Sound</h3>
@@ -138,6 +148,42 @@
   <div class="sheet">
     <div class="sheet-head"><h2>📜 Recent Games</h2><button class="round-btn close-sheet" aria-label="Close">✕</button></div>
     <div id="historyList" class="history-list"></div>
+  </div>
+</div>
+
+<div id="levelsSheet" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>⭐ Levels</h2><button class="round-btn close-sheet" aria-label="Close">✕</button></div>
+    <div id="levelHead" class="level-head"></div>
+    <div id="levelPath" class="level-path"></div>
+  </div>
+</div>
+
+<div id="spinSheet" class="overlay hidden">
+  <div class="sheet center spin-sheet">
+    <h2>🎡 Lucky Spin</h2>
+    <p id="spinCount"></p>
+    <div class="wheel-wrap">
+      <div class="wheel-pointer">▼</div>
+      <div id="wheel" class="wheel"></div>
+      <div class="wheel-hub">🍀</div>
+    </div>
+    <div id="spinResult" class="spin-result"></div>
+    <button id="spinBtn" class="play-btn"><span>SPIN!</span></button>
+    <button class="pill close-sheet spin-later">Close</button>
+  </div>
+</div>
+
+<div id="levelUp" class="level-up hidden">
+  <div class="lu-inner">
+    <div class="lu-head">LEVEL UP!</div>
+    <div class="lu-num">2</div>
+    <div class="lu-title"></div>
+    <ul class="lu-list"></ul>
+    <div class="lu-buttons">
+      <button id="luSpin" class="play-btn lu-spin"><span>🎡 Spin now</span></button>
+      <button id="luClose" class="play-btn"><span>Continue</span></button>
+    </div>
   </div>
 </div>
 
