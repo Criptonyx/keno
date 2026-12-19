@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Keno">
+<meta name="theme-color" content="#0b2a6b">
+<title>Keno</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">KENO</div>
+    <div class="balance"><span class="label">Credits</span><span id="balance">$0.00</span></div>
+    <button id="bonusBtn" class="pill bonus">🎁 Daily $100</button>
+    <button id="settingsBtn" class="icon-btn" aria-label="Settings">⚙️</button>
+  </header>
+
+  <main class="layout">
+    <section id="playArea" class="play-area">
+      <div id="drawStrip" class="draw-strip"></div>
+      <div class="card-bar">
+        <div class="card-nav">
+          <button id="prevCard" class="round-btn multi-only" aria-label="Previous card">‹</button>
+          <div id="cardLabel" class="card-label"></div>
+          <button id="nextCard" class="round-btn multi-only" aria-label="Next card">›</button>
+        </div>
+        <div class="card-actions">
+          <button id="quickPick" class="pill">🎲 Quick Pick</button>
+          <button id="qpAll" class="pill multi-only">🎲 All Cards</button>
+          <button id="copyAll" class="pill multi-only">📋 Copy to All</button>
+          <button id="clearCard" class="pill">✖ Clear</button>
+        </div>
+      </div>
+      <div id="boardWrap" class="board-wrap"><div id="board" class="board"></div></div>
+    </section>
+
+    <aside class="side">
+      <div class="side-scroll">
+        <div class="panel setup">
+          <div class="row">
+            <span class="panel-title">Cards</span>
+            <div id="cardCount" class="segmented">
+              <button data-n="1">1</button><button data-n="4">4</button><button data-n="20">20</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="panel-title">Bet per card</span>
+            <div class="stepper">
+              <button id="betMinus" class="round-btn big" aria-label="Lower bet">−</button>
+              <div id="betValue" class="bet-value">$0.25</div>
+              <button id="betPlus" class="round-btn big" aria-label="Raise bet">+</button>
+            </div>
+          </div>
+          <div class="total-bet">Total bet: <b id="totalBet">$0.00</b></div>
+        </div>
+        <div id="miniPanel" class="panel">
+          <div id="miniCards" class="mini-cards"></div>
+        </div>
+        <div id="payPanel" class="panel">
+          <div class="panel-title">Payouts <span id="payTitle"></span></div>
+          <div id="paytable" class="pt"></div>
+        </div>
+      </div>
+      <button id="playBtn" class="play-btn"><span>PLAY</span><small id="playSub"></small></button>
+    </aside>
+  </main>
+</div>
+
+<div id="settings" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>Settings</h2><button id="closeSettings" class="round-btn" aria-label="Close">✕</button></div>
+    <h3>Background</h3>
+    <div id="bgOptions" class="options"></div>
+    <h3>Number markers <small>(picked → drawn)</small></h3>
+    <div id="symOptions" class="options"></div>
+    <h3>Draw speed</h3>
+    <div id="speedOpt" class="segmented"><button data-v="slow">Relaxed</button><button data-v="normal">Normal</button><button data-v="fast">Fast</button></div>
+    <h3>Sound</h3>
+    <div id="soundOpt" class="segmented"><button data-v="on">On</button><button data-v="off">Off</button></div>
+    <h3>Stats</h3>
+    <div id="stats" class="stats"></div>
+  </div>
+</div>
+
+<div id="bonusModal" class="overlay hidden">
+  <div class="sheet center">
+    <div class="big-emoji">🎁</div>
+    <h2>Daily Bonus!</h2>
+    <p>Here are your free $100 credits for today.</p>
+    <button id="collectBonus" class="play-btn"><span>Collect $100</span></button>
+  </div>
+</div>
+
+<div id="winBanner" class="win-banner"></div>
+<div id="toast" class="toast"></div>
+<div id="confetti" class="confetti-layer"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
