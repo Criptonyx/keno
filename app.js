@@ -4,17 +4,19 @@
 
   // ---------- Game data ----------
   // Payout multipliers per $1 bet: PAYTABLE[spotsPicked][numbersCaught]
+  // Tuned so the long-run return is about 96% once the bonus ball (×2) and
+  // multiplier rounds (15% of games, average ×3.15) are included.
   const PAYTABLE = {
-    1: { 1: 3 },
-    2: { 2: 12 },
-    3: { 2: 1, 3: 42 },
-    4: { 2: 1, 3: 4, 4: 100 },
-    5: { 3: 2, 4: 20, 5: 450 },
-    6: { 3: 1, 4: 6, 5: 75, 6: 1500 },
-    7: { 3: 1, 4: 2, 5: 20, 6: 300, 7: 5000 },
-    8: { 4: 2, 5: 12, 6: 100, 7: 1500, 8: 15000 },
-    9: { 4: 1, 5: 5, 6: 40, 7: 300, 8: 4000, 9: 25000 },
-    10: { 0: 2, 5: 2, 6: 20, 7: 150, 8: 1000, 9: 5000, 10: 100000 },
+    1: { 1: 2.75 },
+    2: { 2: 11 },
+    3: { 2: 1, 3: 36 },
+    4: { 2: 1, 3: 3.5, 4: 87 },
+    5: { 3: 1.5, 4: 17, 5: 410 },
+    6: { 3: 1, 4: 4.5, 5: 58, 6: 1200 },
+    7: { 3: 1, 4: 1.5, 5: 13, 6: 180, 7: 3500 },
+    8: { 4: 1, 5: 7.5, 6: 60, 7: 1000, 8: 9000 },
+    9: { 4: 1, 5: 3, 6: 24, 7: 200, 8: 2500, 9: 15000 },
+    10: { 0: 1.5, 5: 1.5, 6: 13, 7: 95, 8: 650, 9: 3500, 10: 60000 },
   };
 
   const BACKGROUNDS = [
@@ -278,7 +280,7 @@
     const table = PAYTABLE[spots];
     const hits = drawn.length ? hitsOn(c) : -1;
     pt.innerHTML = Object.keys(table).map(Number).sort((a, b) => b - a)
-      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(table[k] * S.bet)}</b></div>`)
+      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(Math.round(table[k] * S.bet))}</b></div>`)
       .join('');
   }
 
@@ -676,7 +678,7 @@
     for (const i of playing) {
       const card = snap[i];
       const hits = hitsOn(card);
-      const base = (PAYTABLE[card.length][hits] || 0) * bet;
+      const base = Math.round((PAYTABLE[card.length][hits] || 0) * bet); // whole cents
       const bonus = base > 0 && card.includes(bonusNum);
       const win = base * (bonus ? 2 : 1) * roundMult;
       results[i] = { hits, win, bonus };
