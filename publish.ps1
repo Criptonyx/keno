@@ -17,6 +17,6 @@ if ($text -match "keno-v(\d+)") {
 git add -A
 git commit -m $Message
 if ($LASTEXITCODE -ne 0) { Write-Host "Commit failed."; exit 1 }
-git push
+git push -u origin main
 if ($LASTEXITCODE -ne 0) { Write-Host "Push failed - see the message above."; exit 1 }
 Write-Host "Published! GitHub Pages updates in about a minute."

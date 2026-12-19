@@ -51,7 +51,7 @@
     balance: 0, lastBonus: '', bg: 'ocean', sym: 'stars',
     numCards: 1, bet: 25, active: 0, lastQP: 5,
     cards: Array.from({ length: 20 }, () => []),
-    speed: 'normal', sound: true, seenHelp: false,
+    speed: 'normal', autoSpeed: 1, sound: true, seenHelp: false,
     stats: { games: 0, wagered: 0, won: 0, best: 0 },
   });
   function load() {
@@ -75,6 +75,12 @@
   let drawnSet = new Set();
   let drawing = false;
   let results = null; // { [cardIndex]: { hits, win } }
+  let auto = false;      // auto play on?
+  let autoTimer = null;  // pending next auto game
+  let autoAt = 0;        // when the next auto game starts (ms)
+  let autoTicker = null; // updates the countdown on the button
+  const AUTO_WAIT = 3000, AUTO_WAIT_BIG = 8000;
+  const BIG_MULT = 10, MEGA_MULT = 100;
 
   // ---------- Helpers ----------
   const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -117,6 +123,17 @@
     ball: () => tone(380 + Math.random() * 90, 0.07, 'triangle', 0.1),
     hit: () => { tone(880, 0.12, 'sine', 0.16); tone(1320, 0.16, 'sine', 0.1, 0.06); },
     win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.22, 'triangle', 0.14, i * 0.1)),
+    big: (at = 0) => {
+      [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.25, 'triangle', 0.16, at + i * 0.12));
+      [523, 659, 784, 1047].forEach((f) => tone(f, 1.0, 'triangle', 0.08, at + 0.9));
+      for (let i = 0; i < 18; i++) tone(1700 + Math.random() * 700, 0.05, 'square', 0.03, at + 1.1 + i * 0.07);
+    },
+    mega: () => {
+      sfx.big(0);
+      [659, 784, 988, 1319, 988, 1319, 1568].forEach((f, i) => tone(f, 0.25, 'triangle', 0.16, 2.4 + i * 0.12));
+      for (let i = 0; i < 12; i++) tone(i % 2 ? 1568 : 1760, 0.08, 'sine', 0.1, 3.3 + i * 0.08);
+      [523, 659, 784, 1047, 1319].forEach((f) => tone(f, 1.6, 'triangle', 0.07, 4.3));
+    },
   };
 
   // ---------- Build board & strip ----------
@@ -171,22 +188,17 @@
     const portrait = matchMedia('(orientation: portrait)').matches;
     const wrap = $('#miniCards');
     wrap.style.setProperty('--cols', S.numCards === 4 ? 4 : portrait ? 10 : 5);
-    wrap.classList.toggle('many', S.numCards === 20);
     let html = '';
     for (let i = 0; i < S.numCards; i++) {
       const card = S.cards[i];
-      const set = new Set(card);
-      let dots = '';
-      for (let n = 1; n <= 80; n++) {
-        const p = set.has(n), d = drawnSet.has(n);
-        dots += `<i class="${p && d ? 'h' : p ? 'p' : d ? 'd' : ''}"></i>`;
-      }
       const r = results && results[i];
+      const won = r && r.win > 0;
       let cap;
-      if (r && r.win > 0) cap = `<b>${money(r.win)}</b>`;
+      if (won) cap = money(r.win);
       else if (drawn.length && card.length) cap = `${hitsOn(card)} hit`;
       else cap = card.length ? `${card.length} picks` : 'empty';
-      html += `<div class="mini${i === S.active ? ' active' : ''}${r && r.win > 0 ? ' won' : ''}" data-i="${i}"><div class="dots">${dots}</div><div class="cap"><span>#${i + 1}</span>${cap}</div></div>`;
+      const cls = `mini${i === S.active ? ' active' : ''}${won ? ' won' : ''}${card.length ? '' : ' empty'}`;
+      html += `<div class="${cls}" data-i="${i}"><b>${i + 1}</b><span>${cap}</span></div>`;
     }
     wrap.innerHTML = html;
   }
@@ -209,7 +221,12 @@
     $('#totalBet').textContent = `${money(S.bet * n)}` + (S.numCards > 1 ? ` (${n} card${n === 1 ? '' : 's'})` : '');
     $('#betMinus').disabled = drawing || S.bet <= BET_MIN;
     $('#betPlus').disabled = drawing || S.bet >= BET_MAX;
-    $('#playSub').textContent = drawing ? '' : n ? `Bet ${money(S.bet * n)}` : 'Pick numbers first';
+    if (auto) {
+      const secs = autoAt ? Math.max(1, Math.ceil((autoAt - Date.now()) / 1000)) : 0;
+      $('#playSub').textContent = secs ? `Next in ${secs}s · tap to stop` : 'Tap to stop';
+      return;
+    }
+    $('#playSub').textContent = drawing ? '' : n ? `Bet ${money(S.bet * n)}` + (S.numCards > 1 ? ` · ${n} card${n === 1 ? '' : 's'}` : '') : 'Pick numbers first';
   }
 
   function renderBalance(value = S.balance) { $('#balance').textContent = money(value); }
@@ -221,8 +238,13 @@
   }
 
   function renderControls() {
-    $('#playBtn').disabled = drawing;
-    $('#playBtn').firstChild.textContent = drawing ? 'DRAWING…' : 'PLAY';
+    const pb = $('#playBtn');
+    pb.classList.toggle('auto', auto);
+    pb.classList.toggle('busy', drawing && !auto);
+    pb.firstChild.textContent = auto ? 'AUTO PLAY' : drawing ? 'DRAWING…' : 'PLAY';
+    const sp = $('#autoSpeed');
+    sp.classList.toggle('hidden', !auto);
+    sp.firstChild.textContent = `${S.autoSpeed}×`;
     document.querySelectorAll('#cardCount button').forEach((b) => {
       b.classList.toggle('on', +b.dataset.n === S.numCards); b.disabled = drawing;
     });
@@ -400,13 +422,14 @@
     })(start);
   }
 
-  function confetti(count = 80) {
+  function confetti(count = 80, emojis = null) {
     const layer = $('#confetti');
     const colors = ['#ffd54a', '#ff4f8b', '#4ade80', '#60a5fa', '#c084fc', '#fb923c'];
     for (let i = 0; i < count; i++) {
       const c = document.createElement('i');
       c.style.left = Math.random() * 100 + 'vw';
-      c.style.background = colors[i % colors.length];
+      if (emojis) { c.className = 'emo'; c.textContent = emojis[i % emojis.length]; }
+      else c.style.background = colors[i % colors.length];
       c.style.setProperty('--x', (Math.random() * 200 - 100) + 'px');
       c.style.setProperty('--r', (Math.random() * 900 + 180) + 'deg');
       c.style.setProperty('--d', (2 + Math.random() * 1.5) + 's');
@@ -430,9 +453,10 @@
     if (drawing) return;
     ensureAudio();
     const playing = playingCards();
-    if (!playing.length) return toast('Pick some numbers first');
+    if (!playing.length) { stopAuto(); return toast('Pick some numbers first'); }
     const bet = S.bet, cost = bet * playing.length;
     if (cost > S.balance) {
+      stopAuto();
       if (bonusAvailable()) { showBonus(); return; }
       return toast(S.balance >= BET_MIN ? 'Not enough credits — try a smaller bet' : 'Out of credits — come back tomorrow for $100!', 3000);
     }
@@ -448,7 +472,7 @@
 
     const numbers = randomPicks(DRAW_COUNT); // 20 unique numbers (sorted), then shuffle the reveal order
     for (let i = numbers.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [numbers[i], numbers[j]] = [numbers[j], numbers[i]]; }
-    const delay = SPEEDS[S.speed] || SPEEDS.normal;
+    const delay = (SPEEDS[S.speed] || SPEEDS.normal) / (auto ? S.autoSpeed : 1);
     const pickedAnywhere = new Set(playing.flatMap((i) => S.cards[i]));
 
     for (const n of numbers) {
@@ -477,16 +501,112 @@
     renderAll();
     renderBalance(pre);
 
-    if (total > 0) {
-      animateBalance(pre, S.balance);
+    const mult = total / cost;
+    if (total > 0) animateBalance(pre, S.balance);
+    if (mult >= MEGA_MULT) {
+      stopAuto();
+      showCelebration(total, mult, true);
+    } else if (mult >= BIG_MULT) {
+      showCelebration(total, mult, false);
+    } else if (total > 0) {
       showWin(total, winners);
       sfx.win();
-      if (total >= cost * 5) confetti(total >= cost * 50 ? 160 : 80);
-    } else {
+      if (mult >= 5) confetti(80);
+    } else if (!auto) {
       toast('No luck this time — try again!');
     }
+    if (auto) scheduleAuto(mult >= BIG_MULT ? AUTO_WAIT_BIG : AUTO_WAIT / S.autoSpeed);
   }
-  $('#playBtn').addEventListener('click', play);
+
+  // Auto play speed: 1x -> 2x -> 3x (faster draws and shorter gaps between games)
+  $('#autoSpeed').addEventListener('click', () => {
+    S.autoSpeed = S.autoSpeed >= 3 ? 1 : S.autoSpeed + 1;
+    save(); sfx.pick();
+    renderControls();
+    // If we're waiting for the next game (not after a big win), shorten/lengthen the wait to match.
+    if (autoTimer && autoAt - Date.now() <= AUTO_WAIT) scheduleAuto(AUTO_WAIT / S.autoSpeed);
+  });
+
+  // ---------- Auto play ----------
+  function scheduleAuto(wait) {
+    clearTimeout(autoTimer); clearInterval(autoTicker);
+    autoAt = Date.now() + wait;
+    autoTicker = setInterval(renderBet, 250);
+    autoTimer = setTimeout(() => {
+      clearInterval(autoTicker); autoTimer = null; autoAt = 0;
+      if (auto) play();
+    }, wait);
+    renderBet();
+  }
+  function stopAuto() {
+    if (!auto) return;
+    auto = false;
+    clearTimeout(autoTimer); clearInterval(autoTicker);
+    autoTimer = null; autoAt = 0;
+    renderControls(); renderBet();
+  }
+  function startAuto() {
+    if (!playingCards().length) return toast('Pick some numbers first');
+    auto = true;
+    renderControls(); renderBet();
+    toast('Auto play on — tap PLAY to stop');
+    if (!drawing) play(); // if a game is already drawing, the next one is scheduled when it ends
+  }
+
+  // Tap = play (or stop auto). Press and hold = start auto play.
+  const playBtn = $('#playBtn');
+  let holdTimer = null;
+  playBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    ensureAudio();
+    if (auto) { stopAuto(); toast('Auto play off'); return; }
+    playBtn.classList.add('holding');
+    holdTimer = setTimeout(() => { holdTimer = null; playBtn.classList.remove('holding'); startAuto(); }, 700);
+  });
+  playBtn.addEventListener('pointerup', () => {
+    playBtn.classList.remove('holding');
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; play(); }
+  });
+  ['pointerleave', 'pointercancel'].forEach((ev) => playBtn.addEventListener(ev, () => {
+    playBtn.classList.remove('holding');
+    clearTimeout(holdTimer); holdTimer = null;
+  }));
+  playBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ---------- Big / mega win celebration ----------
+  let celebTimer = null, celebCoins = null;
+  function showCelebration(total, mult, mega) {
+    const el = $('#celebrate');
+    el.classList.toggle('mega', mega);
+    el.querySelector('.cb-title').textContent = mega ? 'MEGA WIN!' : 'BIG WIN!';
+    el.querySelector('.cb-mult').textContent = `${Math.floor(mult)}× your bet!`;
+    el.querySelector('.cb-tap').textContent = mega ? 'Tap to close' : 'Tap to continue';
+    const amt = el.querySelector('.cb-amt');
+    el.classList.remove('hidden');
+    void el.offsetWidth;
+    el.classList.add('show');
+    // Count the amount up
+    const start = performance.now(), dur = mega ? 3000 : 2000;
+    (function step(now) {
+      const p = Math.min(1, (now - start) / dur), k = 1 - Math.pow(1 - p, 3);
+      amt.textContent = money(Math.round(total * k));
+      if (p < 1 && !el.classList.contains('hidden')) requestAnimationFrame(step);
+    })(start);
+    if (mega) sfx.mega(); else sfx.big();
+    const coins = ['🪙', '💰', '💵', '⭐', '💎'];
+    confetti(mega ? 120 : 70, coins);
+    confetti(mega ? 80 : 40);
+    clearTimeout(celebTimer); clearInterval(celebCoins);
+    if (mega) celebCoins = setInterval(() => { confetti(40, coins); confetti(30); }, 1800);
+    else celebTimer = setTimeout(hideCelebration, 5500);
+  }
+  function hideCelebration() {
+    const el = $('#celebrate');
+    clearTimeout(celebTimer); clearInterval(celebCoins);
+    el.classList.remove('show');
+    setTimeout(() => el.classList.add('hidden'), 300);
+  }
+  $('#celebrate').addEventListener('click', hideCelebration);
 
   // ---------- Daily bonus ----------
   function showBonus() { if (bonusAvailable()) $('#bonusModal').classList.remove('hidden'); }
@@ -508,6 +628,23 @@
   const checkBonus = () => { renderBonus(); if (bonusAvailable() && !drawing) showBonus(); };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBonus(); });
   setInterval(renderBonus, 60000);
+
+  // ---------- Secret bonus: tap the KENO logo 7 times quickly ----------
+  let secretTaps = 0, secretTimer;
+  $('.brand').addEventListener('pointerdown', () => {
+    secretTaps++;
+    clearTimeout(secretTimer);
+    secretTimer = setTimeout(() => { secretTaps = 0; }, 1200); // taps must be under 1.2s apart
+    if (secretTaps < 7) return;
+    secretTaps = 0;
+    ensureAudio();
+    const before = S.balance;
+    S.balance += BONUS;
+    save();
+    animateBalance(before, S.balance);
+    sfx.win(); confetti(60);
+    toast('🤫 Secret bonus! +$100');
+  });
 
   // ---------- Settings ----------
   function buildSettings() {

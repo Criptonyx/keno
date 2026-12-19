@@ -26,19 +26,6 @@
   <main class="layout">
     <section id="playArea" class="play-area">
       <div id="drawStrip" class="draw-strip"></div>
-      <div class="card-bar">
-        <div class="card-nav">
-          <button id="prevCard" class="round-btn multi-only" aria-label="Previous card">‹</button>
-          <div id="cardLabel" class="card-label"></div>
-          <button id="nextCard" class="round-btn multi-only" aria-label="Next card">›</button>
-        </div>
-        <div class="card-actions">
-          <button id="quickPick" class="pill">🎲 Quick Pick</button>
-          <button id="qpAll" class="pill multi-only">🎲 All Cards</button>
-          <button id="copyAll" class="pill multi-only">📋 Copy to All</button>
-          <button id="clearCard" class="pill">✖ Clear</button>
-        </div>
-      </div>
       <div id="boardWrap" class="board-wrap"><div id="board" class="board"></div></div>
     </section>
 
@@ -52,7 +39,7 @@
             </div>
           </div>
           <div class="row">
-            <span class="panel-title">Bet per card</span>
+            <span class="panel-title">Bet / card</span>
             <div class="stepper">
               <button id="betMinus" class="round-btn big" aria-label="Lower bet">−</button>
               <div id="betValue" class="bet-value">$0.25</div>
@@ -60,6 +47,19 @@
             </div>
           </div>
           <div class="total-bet">Total bet: <b id="totalBet">$0.00</b></div>
+        </div>
+        <div class="panel card-bar">
+          <div class="card-nav">
+            <button id="prevCard" class="round-btn multi-only" aria-label="Previous card">‹</button>
+            <div id="cardLabel" class="card-label"></div>
+            <button id="nextCard" class="round-btn multi-only" aria-label="Next card">›</button>
+          </div>
+          <div class="card-actions">
+            <button id="quickPick" class="pill">🎲 Quick Pick</button>
+            <button id="qpAll" class="pill multi-only">🎲 Pick All</button>
+            <button id="copyAll" class="pill multi-only">📋 Copy All</button>
+            <button id="clearCard" class="pill">✖ Clear</button>
+          </div>
         </div>
         <div id="miniPanel" class="panel">
           <div id="miniCards" class="mini-cards"></div>
@@ -69,7 +69,10 @@
           <div id="paytable" class="pt"></div>
         </div>
       </div>
-      <button id="playBtn" class="play-btn"><span>PLAY</span><small id="playSub"></small></button>
+      <div class="play-row">
+        <button id="playBtn" class="play-btn"><span>PLAY</span><small id="playSub"></small></button>
+        <button id="autoSpeed" class="auto-speed hidden" aria-label="Auto play speed"><span>1×</span><small>speed</small></button>
+      </div>
     </aside>
   </main>
 </div>
@@ -100,6 +103,15 @@
 </div>
 
 <div id="winBanner" class="win-banner"></div>
+<div id="celebrate" class="celebrate hidden">
+  <div class="cb-rays"></div>
+  <div class="cb-inner">
+    <div class="cb-title">BIG WIN!</div>
+    <div class="cb-amt">$0.00</div>
+    <div class="cb-mult"></div>
+    <div class="cb-tap">Tap to continue</div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 <div id="confetti" class="confetti-layer"></div>
 
