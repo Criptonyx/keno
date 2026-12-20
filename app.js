@@ -296,7 +296,7 @@
     const table = PAYTABLE[spots];
     const hits = drawn.length ? hitsOn(c) : -1;
     pt.innerHTML = Object.keys(table).map(Number).sort((a, b) => b - a)
-      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(Math.round(table[k] * S.bet) * roundMult)}</b></div>`)
+      .map((k) => `<div class="pt-row${k === hits ? ' hl' : ''}"><span>Catch ${k}</span><b>${money(Math.round(table[k] * S.bet) * roundMult).replace('.00', '')}</b></div>`)
       .join('');
   }
 
